@@ -1,0 +1,95 @@
+// Keep the passage being read when WKWebView reflows for a new viewport.
+// All state stays in this document; no Markdown text leaves the web view.
+(() => {
+    const root = document.getElementById('__markdown_preview__');
+    let blocks = [];
+    let anchor = null;
+    let width = window.innerWidth;
+    let height = window.innerHeight;
+    let frame = 0;
+    let restoring = false;
+
+    const viewportChanged = () => width !== window.innerWidth || height !== window.innerHeight;
+
+    function capture() {
+        if (restoring || viewportChanged() || height <= 0) return;
+        // Prefer the first complete block near the top. Otherwise retain the
+        // position within a paragraph/code block taller than the viewport.
+        let item = null;
+        for (const element of blocks) {
+            const rect = element.getBoundingClientRect();
+            if (rect.top >= height) break;
+            if (rect.height <= 0 || rect.bottom <= 0) continue;
+            if (!item) item = { element, rect };
+            if (rect.top >= 0 && rect.top < height / 2) {
+                item = { element, rect };
+                break;
+            }
+        }
+        anchor = item ? {
+            element: item.element,
+            fraction: Math.max(0, -item.rect.top / item.rect.height),
+            viewportFraction: Math.max(0, item.rect.top / height)
+        } : null;
+    }
+
+    function restore() {
+        if (!anchor || !anchor.element.isConnected) return;
+        const rect = anchor.element.getBoundingClientRect();
+        const offset = anchor.viewportFraction * window.innerHeight;
+        window.scrollTo(window.scrollX,
+            window.scrollY + rect.top + anchor.fraction * rect.height - offset);
+    }
+
+    function resize() {
+        if (!viewportChanged()) return;
+        cancelAnimationFrame(frame);
+        restoring = true;
+        width = window.innerWidth;
+        height = window.innerHeight;
+        restore();
+        // WebKit may finish its own offset adjustment after dispatching resize.
+        // Retain the same anchor through that layout, then resume normal reading.
+        frame = requestAnimationFrame(() => {
+            restore();
+            frame = requestAnimationFrame(() => {
+                restore();
+                restoring = false;
+                capture();
+            });
+        });
+    }
+
+    window.addEventListener('scroll', () => {
+        if (restoring || viewportChanged()) return;
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(capture);
+    }, { passive: true });
+    window.addEventListener('resize', resize);
+
+    // A new gesture takes precedence over an in-flight resize correction.
+    function resumeReading() {
+        cancelAnimationFrame(frame);
+        restoring = false;
+        width = window.innerWidth;
+        height = window.innerHeight;
+        capture();
+    }
+    window.addEventListener('touchstart', resumeReading, { passive: true });
+    window.addEventListener('wheel', resumeReading, { passive: true });
+    window.addEventListener('keydown', event => {
+        if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
+            resumeReading();
+        }
+    });
+
+    new MutationObserver(() => {
+        // Rendering replaces the document's blocks. Never apply an old anchor
+        // to different content, even if the new text has the same headings.
+        blocks = Array.from(root.querySelectorAll('h1,h2,h3,h4,h5,h6,p,pre,li,table,hr'))
+            .filter(element => !element.parentElement.closest('pre,li,table'));
+        anchor = null;
+        resumeReading();
+        frame = requestAnimationFrame(capture);
+    }).observe(root, { childList: true });
+})();
