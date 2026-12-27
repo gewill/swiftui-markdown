@@ -10,6 +10,8 @@
     let height = window.innerHeight;
     let frame = 0;
     let restoring = false;
+    // A font on its way moves the text before anyone hears that it is there.
+    let loadingFonts = false;
 
     const viewportChanged = () => width !== window.innerWidth || height !== window.innerHeight;
 
@@ -34,7 +36,7 @@
     }
 
     function capture() {
-        if (restoring || viewportChanged() || height <= 0) return;
+        if (restoring || loadingFonts || viewportChanged() || height <= 0) return;
         // Prefer the first complete block near the top. Otherwise retain the
         // position within a paragraph/code block taller than the viewport.
         let item = null;
@@ -65,8 +67,9 @@
         if (!anchor || !anchor.element.isConnected) return;
         const rect = anchor.element.getBoundingClientRect();
         const offset = anchor.viewportFraction * window.innerHeight;
-        window.scrollTo(window.scrollX,
-            window.scrollY + rect.top + anchor.fraction * rect.height - offset);
+        const distance = rect.top + anchor.fraction * rect.height - offset;
+        // Scrolling to the same place would still stop a page that is coasting.
+        if (Math.abs(distance) >= 0.5) window.scrollTo(window.scrollX, window.scrollY + distance);
     }
 
     function resize() {
@@ -104,10 +107,28 @@
     }, { passive: true });
     window.addEventListener('resize', resize);
 
+    // A picture or a font may arrive long after the text around it.
+    function contentLoaded() {
+        if (!restoring && !viewportChanged()) restore();
+    }
+    root.addEventListener('load', contentLoaded, true);
+    root.addEventListener('error', contentLoaded, true);
+    // Without a reference WebKit forgets the set, listeners and all.
+    const { fonts } = document;
+    fonts.addEventListener('loading', () => {
+        loadingFonts = true;
+        fonts.ready.then(() => {
+            if (!loadingFonts) return;
+            loadingFonts = false;
+            contentLoaded();
+        });
+    });
+
     // A new gesture takes precedence over an in-flight resize correction.
     function resumeReading() {
         cancelAnimationFrame(frame);
         restoring = false;
+        loadingFonts = false;
         width = window.innerWidth;
         height = window.innerHeight;
         capture();

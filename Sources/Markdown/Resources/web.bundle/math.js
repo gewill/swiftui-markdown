@@ -20,6 +20,7 @@ const markdownLines = (() => {
     const underline = /^ {0,3}(?:=+|-+) *$/;
     const heading = /^ {0,3}#{1,6}(?: |$)/;
     const definition = /^ {0,3}\[[^\]]*\]:/;
+    const note = /^ {0,3}\[\^[^\]\s]+\]:/;
     const openFence = /^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$/;
     // What starts raw HTML, and what ends it: the end of a tag, or a blank line.
     const raw = [
@@ -33,14 +34,14 @@ const markdownLines = (() => {
     const lonelyTag = /^ {0,3}<\/?[a-z](?:[^<>"']|"[^"]*"|'[^']*')*> *$/i;
 
     // The line below the head of a table.
-    const delimiterRow = /^ {0,3}(?=.*\|)\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$/;
+    const delimiterRow = /^ {0,3}(?=.*\|)\|? *:?-+:?(?: *\| *:?-+:?)* *\|?$/;
 
     const columns = row => row.trim().replace(/^\||\\.|\|$/g, '').split('|').length;
 
     // Nothing is open. A paragraph of one line may turn out to be the head of a
     // table with as many columns as `head` says.
     const nothing = { containers: [], fence: null, html: null, isParagraph: false, head: 0, isTable: false,
-        isIndentedCode: false, isEmptyItem: false };
+        isIndentedCode: false, isEmptyItem: false, isDefinition: false };
 
     const expand = line => {
         if (!line.includes('\t')) return line;
@@ -76,7 +77,7 @@ const markdownLines = (() => {
     /// paragraph above. `rest` is the line without its containers.
     function read(line, state) {
         let { containers, fence, html } = state;
-        const { isParagraph, head, isTable, isIndentedCode, isEmptyItem } = state;
+        const { isParagraph, head, isTable, isIndentedCode, isEmptyItem, isDefinition } = state;
         let { rest, depth } = unwrap(expand(line), containers);
         const isInside = depth === containers.length;
         const done = (change, extra) => ({
@@ -94,6 +95,8 @@ const markdownLines = (() => {
 
         const opened = [];
         while (true) {
+            // Nobody writes this, and it would take forever.
+            if (opened.length > 100) return done();
             if (quote.test(rest)) {
                 rest = rest.replace(quote, '');
                 opened.push(0);
@@ -123,19 +126,29 @@ const markdownLines = (() => {
         if (indentOf(rest) < 4) {
             const mark = openFence.exec(rest);
             if (mark) return done({ fence: mark[1] || mark[2] });
-            if (continues && isInside && underline.test(rest)) return done();
+            if (continues && isInside && !isDefinition && underline.test(rest)) return done();
             if (rule.test(rest)) return done();
             if (heading.test(rest)) return done({}, { isText: true });
             for (const [start, end] of raw) {
                 if (start.test(rest)) return done({ html: end && end.test(rest) ? null : { end } });
             }
             if ((!continues || !isInside) && lonelyTag.test(rest)) return done({ html: { end: null } });
-            if (!continues && definition.test(rest)) return done();
+            // The title of the address above.
+            if (isDefinition && continues && /^ *["'(]/.test(rest)) return done({ isParagraph: true });
+            if (note.test(rest) || ((!continues || isDefinition) && definition.test(rest))) {
+                // The text of a note, unless it is anything but text.
+                const text = note.test(rest) ? rest.replace(note, '') : '';
+                const isPlain = text.trim() !== '' && indentOf(text) < 4 &&
+                    ![quote, item, openFence, heading, definition, /^ {0,3}</].some(start => start.test(text));
+                if (isPlain) return done({ isParagraph: true }, { isText: true });
+                // Without an empty line below, text goes on with it.
+                return done(note.test(rest) ? {} : { isParagraph: true, isDefinition: true });
+            }
         }
         if (continues) containers = outer;
         return done({
             isParagraph: true, head: continues ? 0 : columns(rest),
-            isTable: continues && (isTable || (head === columns(rest) && delimiterRow.test(rest)))
+            isTable: continues && (isTable || (head === columns(rest) && delimiterRow.test(rest.trimEnd())))
         }, { isText: true, continues });
     }
 
@@ -145,7 +158,7 @@ const markdownLines = (() => {
 
 const markdownMath = (() => {
     const hasCJK = /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/;
-    const hasSentence = /[\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]|[a-z]{2,}[,.]? +[a-z]{2,}/i;
+    const hasSentence = /[\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]|[a-z]{2}[,.]? +[a-z]{2}/i;
     const hasOperator = /[\^_={}+<>|/*\u00b1\u00d7\u00f7\u2200-\u22ff-]/;
 
     /// Whether what stands between two $$ is a formula rather than prose.
@@ -339,7 +352,7 @@ const markdownMath = (() => {
                 const formula = body.join('\n');
                 const isBlock = rest.slice(close + 2).trim() === '' && isFormula(formula, false) &&
                     // $$ in front of a word is a lot of money.
-                    (body[0].trim() === '' || formula.includes('\\') || hasOperator.test(body[0]));
+                    (body[0].trim() === '' || formula.includes('\\') || (hasOperator.test(body[0]) && !hasCJK.test(formula)));
                 return isBlock ? { formula, last } : null;
             }
             return null;
@@ -417,9 +430,10 @@ const markdownMath = (() => {
                     const formula = text.slice(index + 2, close);
                     const isAlone = !isCell && index - lineStart < 200 && /^[ >]*$/.test(text.slice(lineStart, index)) &&
                         text.slice(close + 2, end).trim() === '';
+                    const isWholeCell = isCell && text.slice(0, index).trim() === '' && text.slice(close + 2).trim() === '';
                     // Within a word, or in "$$5-$$10", it is not a formula. Next to
                     // another code span the backticks of both would run together.
-                    if (isFormula(formula, !isAlone) && !/[\w`$]/.test(text[close + 2] || '') &&
+                    if (isFormula(formula, !isAlone && !isWholeCell) && !/[\w`$]/.test(text[close + 2] || '') &&
                         !/[\w$]/.test(text[index - 1] || '') && !output.endsWith('`')) {
                         output += codeSpan(formula, isAlone, ticks());
                         index = close + 2;

@@ -103,7 +103,10 @@ const sanitizeMarkdown = (() => {
 
         for (const element of template.content.querySelectorAll('*')) {
             const tag = element.localName.toLowerCase();
-            if (tag === 'video' || tag === 'audio') {
+            if (tag === 'math' && !element.closest('.katex')) {
+                // Can grow or move what it holds in ways a style no longer can.
+                element.replaceWith(element.textContent);
+            } else if (tag === 'video' || tag === 'audio') {
                 element.replaceWith(blockedMedia(element));
             } else if (!allowedTags.has(tag)) {
                 element.replaceWith(...element.childNodes);

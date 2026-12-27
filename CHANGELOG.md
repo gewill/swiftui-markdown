@@ -31,7 +31,9 @@ adds on top of that baseline.
 - The renderer's console output is turned off, since it quotes the document.
 - Nothing in a document can be laid over the rest of it. A pasted link could
   cover the whole preview, so inline styles are limited to the look of the text,
-  and drawings and linked formulas are cut off at their edges.
+  drawings and linked formulas are cut off at their edges, and MathML in raw
+  HTML is reduced to its text.
+- The copy button copies what the block shows. It could be made to copy more.
 - Links go through the environment's `openURL`, as documented. A handler set by
   the host was never asked.
 
@@ -70,8 +72,10 @@ adds on top of that baseline.
 - Text that ends in a backslash, or contains `` \` ``, renders. The preview used
   to keep showing the previous text.
 - Closed previews are released. Every one of them used to stay in memory.
-- The passage being read stays in place when the preview is resized, or when its
-  font changes.
+- Text after a tag that is never closed, as in "a `<select>` menu" without the
+  backticks, no longer disappears. Such a tag is shown as text.
+- The passage being read stays in place when the preview is resized, when its
+  font changes, and when a picture above it arrives.
 
 - The example's KaTeX page shows the syntax of a formula block and renders
   `\hat{\theta}`. The syntax block printed stray backslashes, which are not
