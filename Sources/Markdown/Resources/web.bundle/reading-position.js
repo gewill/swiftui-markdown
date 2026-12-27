@@ -3,6 +3,8 @@
 (() => {
     const root = document.getElementById('__markdown_preview__');
     let blocks = [];
+    // Whether the blocks that take up no space have been left out of `blocks`.
+    let isPruned = false;
     let anchor = null;
     let width = window.innerWidth;
     let height = window.innerHeight;
@@ -18,14 +20,15 @@
         let high = blocks.length;
         while (low < high) {
             const middle = (low + high) >> 1;
-            // Inside a closed <details> a block has no position to compare.
-            let probe = middle;
-            let rect = blocks[probe].getBoundingClientRect();
-            while (rect.height <= 0 && probe + 1 < high) {
-                probe += 1;
-                rect = blocks[probe].getBoundingClientRect();
+            const rect = blocks[middle].getBoundingClientRect();
+            if (rect.height <= 0 && !isPruned) {
+                // Inside a closed <details> a block has no position to compare.
+                // There can be thousands, so look at them once, not every frame.
+                blocks = blocks.filter(element => element.getBoundingClientRect().height > 0);
+                isPruned = true;
+                return firstVisibleBlock();
             }
-            if (rect.height > 0 && rect.bottom <= 0) low = probe + 1;
+            if (rect.bottom <= 0) low = middle + 1;
             else high = middle;
         }
         return low;
@@ -113,11 +116,22 @@
         }
     });
 
+    function collectBlocks() {
+        isPruned = false;
+        blocks = Array.from(root.querySelectorAll('h1,h2,h3,h4,h5,h6,p,pre,li,table,hr'))
+            .filter(element => !element.parentElement.closest('pre,li,table'));
+    }
+
+    // Opening a <details> moves everything below it. The event does not bubble.
+    root.addEventListener('toggle', () => {
+        collectBlocks();
+        resumeReading();
+    }, true);
+
     new MutationObserver(() => {
         // Rendering replaces the document's blocks. Never apply an old anchor
         // to different content, even if the new text has the same headings.
-        blocks = Array.from(root.querySelectorAll('h1,h2,h3,h4,h5,h6,p,pre,li,table,hr'))
-            .filter(element => !element.parentElement.closest('pre,li,table'));
+        collectBlocks();
         anchor = null;
         resumeReading();
         frame = requestAnimationFrame(capture);

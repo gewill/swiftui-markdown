@@ -5,6 +5,7 @@ const markdownPage = (() => {
     const allowsRemoteImages = location.pathname === '/index-remote-images.html';
     // What is on the page, in order: the source of each piece and its nodes.
     let pieces = [];
+    let isPlain = false;
 
     const options = {
         rewrite: node => {
@@ -22,7 +23,29 @@ const markdownPage = (() => {
         return sanitizeMarkdown(markdown.default(source, options), { allowsRemoteImages });
     }
 
+    /// Shows the document as plain text if it cannot be rendered. Leaving the
+    /// previous one in place would pass it off as this one.
     function render(source, pieceSize) {
+        if (isPlain) clearContent();
+        try {
+            renderPieces(source, pieceSize);
+        } catch (error) {
+            clearContent();
+            const plain = document.createElement('div');
+            plain.style.whiteSpace = 'pre-wrap';
+            plain.textContent = source;
+            root.append(plain);
+            isPlain = true;
+        }
+    }
+
+    function clearContent() {
+        pieces = [];
+        isPlain = false;
+        root.replaceChildren();
+    }
+
+    function renderPieces(source, pieceSize) {
         const text = markdownMath(source);
         const { head, tail, middle } = markdownPieces(pieces.map(piece => piece.source), text, pieceSize);
         const replaced = pieces.slice(head, pieces.length - tail);
@@ -67,8 +90,9 @@ const markdownPage = (() => {
 
     /// Leaves nothing of the document behind, for a page that will be reused.
     function clear() {
-        pieces = [];
-        root.replaceChildren();
+        clearContent();
+        // Following a footnote used to leave its name here.
+        if (location.hash) history.replaceState(null, '', location.pathname);
         getSelection().removeAllRanges();
         scrollTo(0, 0);
     }
@@ -81,9 +105,9 @@ const markdownPage = (() => {
     /// sheet instead re-parses every @font-face in it and drops the already
     /// loaded fonts, which shows up as a flash of fallback text on each change.
     function setStyle(padding, variables) {
-        root.style.padding = '';
-        Object.assign(root.style, padding);
         keepReadingPosition(() => {
+            root.style.padding = '';
+            Object.assign(root.style, padding);
             for (const [name, value] of Object.entries(variables)) {
                 if (value === null) document.documentElement.style.removeProperty(name);
                 else document.documentElement.style.setProperty(name, value);
@@ -112,6 +136,18 @@ const markdownPage = (() => {
             button.classList.add('active');
             setTimeout(() => button.classList.remove('active'), 2000);
         });
+    });
+    // Jumps within the page are made here. As a navigation they would put a part
+    // of the document into the address and the history of a page that is reused.
+    root.addEventListener('click', event => {
+        const link = event.target.closest('a[href]');
+        const target = link && link.getAttribute('href');
+        if (!target || !target.startsWith('#')) return;
+        event.preventDefault();
+        let id = target.slice(1);
+        try { id = decodeURIComponent(id); } catch (error) { /* Not encoded. */ }
+        const element = id && document.getElementById(id);
+        if (element && root.contains(element)) element.scrollIntoView();
     });
     // Only a selection has a menu worth showing. The page's own offers Reload.
     document.addEventListener('contextmenu', event => {

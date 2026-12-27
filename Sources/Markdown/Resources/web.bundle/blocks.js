@@ -13,6 +13,8 @@
 /// definitions, and fences that are indented or nested.
 function markdownCuts(text) {
     if (text.includes('<') || text.includes(']:') || text.includes('[^') || text.includes('\r')) return null;
+    // The parser skips a byte order mark, but only where a text begins.
+    if (text.includes('\uFEFF')) return null;
 
     const cuts = [];
     let fence = null;

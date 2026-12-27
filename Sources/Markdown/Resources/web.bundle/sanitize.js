@@ -16,7 +16,9 @@ const sanitizeMarkdown = (() => {
     ).split(' '));
     // Attributes that carry a URL and are not checked below.
     const blockedAttributes = new Set([
-        'srcset', 'srcdoc', 'action', 'formaction', 'background', 'poster', 'ping', 'cite', 'longdesc', 'xlink:href'
+        'srcset', 'srcdoc', 'action', 'formaction', 'background', 'poster', 'ping', 'cite', 'longdesc', 'xlink:href',
+        // A new window has nowhere to open.
+        'target'
     ]);
     const blockedLinks = new Set(['javascript:', 'data:', 'vbscript:', 'file:', 'blob:']);
 
@@ -29,6 +31,8 @@ const sanitizeMarkdown = (() => {
             const key = name.toLowerCase();
             if (key.startsWith('on') || blockedAttributes.has(key)) element.removeAttribute(name);
         }
+        // A named image replaces the property of `document` with the same name.
+        if (element.localName !== 'a') element.removeAttribute('name');
         // The page's own ids must stay unique.
         if (element.id.startsWith('__markdown')) element.removeAttribute('id');
         if (element.hasAttribute('href')) {
@@ -37,15 +41,26 @@ const sanitizeMarkdown = (() => {
         }
     }
 
-    // A blocked picture is still worth knowing about, so leave its description
+    // Blocked media is still worth knowing about, so leave its description
     // behind, linking to the original when it lives on the web.
-    function blockedImage(image, url) {
+    function blockedMedia(media) {
+        const source = media.getAttribute('src') || media.querySelector('source')?.getAttribute('src');
+        const url = source ? parseURL(source) : null;
         const isRemote = url && /^https?:$/.test(url.protocol);
-        const placeholder = document.createElement(isRemote && !image.closest('a') ? 'a' : 'span');
+        const placeholder = document.createElement(isRemote && !media.closest('a') ? 'a' : 'span');
         if (placeholder.localName === 'a') placeholder.setAttribute('href', url.href);
         placeholder.className = 'markdown-blocked-image';
-        placeholder.textContent = image.getAttribute('alt') || image.getAttribute('src') || '';
+        placeholder.textContent = media.getAttribute('alt') || source || '';
         return placeholder;
+    }
+
+    // The controls in a form hide its own members, `replaceWith` and all, behind
+    // their names, so a form has to go before anything else asks it a question.
+    const childNodes = Object.getOwnPropertyDescriptor(Node.prototype, 'childNodes').get;
+    function unwrapForms(content) {
+        for (const form of content.querySelectorAll('form')) {
+            Element.prototype.replaceWith.apply(form, Array.from(childNodes.call(form)));
+        }
     }
 
     /// Parses into an inert template: nothing loads or runs before the fragment
@@ -53,11 +68,14 @@ const sanitizeMarkdown = (() => {
     return (html, { allowsRemoteImages = false } = {}) => {
         const template = document.createElement('template');
         template.innerHTML = html;
+        unwrapForms(template.content);
 
         for (const element of template.content.querySelectorAll('*')) {
             const tag = element.localName.toLowerCase();
             if (tag === 'style') {
                 element.remove();
+            } else if (tag === 'video' || tag === 'audio') {
+                element.replaceWith(blockedMedia(element));
             } else if (!allowedTags.has(tag)) {
                 element.replaceWith(...element.childNodes);
             } else if (tag === 'input' && element.getAttribute('type') !== 'checkbox') {
@@ -69,7 +87,7 @@ const sanitizeMarkdown = (() => {
                 if (isAllowed) {
                     sanitizeAttributes(element);
                 } else {
-                    element.replaceWith(blockedImage(element, url));
+                    element.replaceWith(blockedMedia(element));
                 }
             } else {
                 sanitizeAttributes(element);
