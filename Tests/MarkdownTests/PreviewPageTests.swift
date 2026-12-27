@@ -111,13 +111,13 @@ final class PreviewPageTests: XCTestCase {
         let footnote = try XCTUnwrap(URL(string: page.absoluteString + "#note"))
         let other = try XCTUnwrap(URL(string: "other.md", relativeTo: page))
 
-        XCTAssertEqual(MarkdownWebView.policy(for: web, isLink: true, isMainFrame: true), .open(web))
-        XCTAssertEqual(MarkdownWebView.policy(for: web, isLink: false, isMainFrame: true), .cancel)
-        XCTAssertEqual(MarkdownWebView.policy(for: web, isLink: false, isMainFrame: false), .cancel)
-        XCTAssertEqual(MarkdownWebView.policy(for: page, isLink: false, isMainFrame: true), .allow)
-        XCTAssertEqual(MarkdownWebView.policy(for: footnote, isLink: true, isMainFrame: true), .allow)
-        XCTAssertEqual(MarkdownWebView.policy(for: other.absoluteURL, isLink: true, isMainFrame: true), .cancel)
-        XCTAssertEqual(MarkdownWebView.policy(for: nil, isLink: true, isMainFrame: true), .cancel)
+        XCTAssertEqual(MarkdownWebView.policy(for: web, type: .linkActivated, isMainFrame: true), .open(web))
+        XCTAssertEqual(MarkdownWebView.policy(for: web, type: .other, isMainFrame: true), .cancel)
+        XCTAssertEqual(MarkdownWebView.policy(for: web, type: .other, isMainFrame: false), .cancel)
+        XCTAssertEqual(MarkdownWebView.policy(for: page, type: .other, isMainFrame: true), .allow)
+        XCTAssertEqual(MarkdownWebView.policy(for: footnote, type: .linkActivated, isMainFrame: true), .cancel)
+        XCTAssertEqual(MarkdownWebView.policy(for: other.absoluteURL, type: .linkActivated, isMainFrame: true), .cancel)
+        XCTAssertEqual(MarkdownWebView.policy(for: nil, type: .linkActivated, isMainFrame: true), .cancel)
     }
 
     func testOnlyBundledFilesAreServed() throws {
@@ -145,7 +145,8 @@ final class PreviewPageTests: XCTestCase {
                 '> quote', '> - in quote', '```js\nlet a\n\n# not a title\n```', '```', '~~~', '````\n```\n\ntext\n````',
                 '    indented', '\tcode', '- x\n  ```\n  y\n  ```', '|a|b|\n|-|-|\n|1|2|', '---', '***', '[ref]', '[ref]: https://a.b',
                 'note[^1]', '[^1]: text', '<div>', '</div>', '<!--', '-->', '　', '全角　文字', '- [ ] todo', '**bold', 'end**',
-                '`` a ``', '```inline```', '1986. year', '\\', '$$', '$$a_1$$', 'x $$a_1$$ y', '$$\na\n\n- b\n$$', '&amp; <b>x</b>', '   ```', '+ plus', '* star', '`$a^2$`'];
+                '`` a ``', '```inline```', '1986. year', '\\', '$$', '$$a_1$$', 'x $$a_1$$ y', '$$\na\n\n- b\n$$', '&amp; <b>x</b>', '   ```', '+ plus', '* star', '`$a^2$`',
+                '\uFEFF---', '\uFEFF# T', '\u00a0', '\f', '\v', '\u2028', '\0', '===', '* * *', ':-', '|x', '`open', 'close`', '>', '-', '1.', '#', '$$a\nb$$', '    ', '`a\n$$x$$`'];
             const pick = () => blocks[random(blocks.length)];
             const gaps = ['\n\n', '\n\n', '\n\n', '\n', '\n \t\n', '\n\n\n', '\r\n\r\n'];
             const compact = html => html.replace(/\s+/g, ' ').replace(/> </g, '><').trim();
@@ -372,7 +373,7 @@ final class PreviewPageTests: XCTestCase {
     }
 
     func testOnlyScrollingByHandIsReported() async throws {
-        let view = try await makeView()
+        let view = try await makeVisibleView()
         let proxy = MarkdownScrollProxy()
         var reported = [Double]()
         proxy.onScroll = { reported.append($0) }
@@ -397,6 +398,274 @@ final class PreviewPageTests: XCTestCase {
         view.dismantle()
         XCTAssertNil(proxy.view)
         proxy.scroll(toLine: 3)
+    }
+
+    private func paragraphs(_ count: Int) -> String {
+        (0..<count).map { "Paragraph \($0)\n" }.joined(separator: "\n")
+    }
+
+    /// What the last editor asked for must not pull the page back later.
+    func testAnotherProxyStartsAfresh() async throws {
+        let view = try await makeVisibleView()
+        let first = MarkdownScrollProxy()
+        view.setScrollProxy(first)
+        view.setContent(paragraphs(300))
+        first.scroll(toLine: 300)
+        try await wait(view, "scrollY > 100")
+        view.setScrollProxy(nil)
+        _ = try await evaluate(view, "scrollTo(0, 0)")
+        view.setContent("New\n\n" + paragraphs(300))
+        try await wait(view, "root.textContent.includes('New')")
+        let offset = try await evaluate(view, "scrollY")
+        XCTAssertEqual(offset, "0")
+        let second = MarkdownScrollProxy()
+        view.setScrollProxy(second)
+        view.setContent(paragraphs(301))
+        try await wait(view, "root.textContent.includes('Paragraph 300')")
+        let later = try await evaluate(view, "scrollY")
+        XCTAssertEqual(later, "0")
+    }
+
+    func testStyleChangesAreNotReportedAsScrolling() async throws {
+        let view = try await makeVisibleView()
+        let proxy = MarkdownScrollProxy()
+        var reported = [Double]()
+        proxy.onScroll = { reported.append($0) }
+        view.setScrollProxy(proxy)
+        view.setContent(paragraphs(300))
+        try await wait(view, "root.textContent.includes('Paragraph 299')")
+        // Read on by hand first, so there is a place to return to.
+        _ = try await evaluate(view, "scrollTo(0, 3000)")
+        try await wait(view, "scrollY === 3000")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(reported.count, 1)
+        _ = try await evaluate(view, "markdownPage.setStyle({}, { '--markdown-font-size': '24px' })")
+        try await wait(view, "scrollY > 3100")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(reported.count, 1, "the editor would move by itself")
+
+        // A text that gets shorter pulls the page up.
+        view.setContent(paragraphs(40))
+        try await wait(view, "scrollY < 3000")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(reported.count, 1)
+        view.setContent(paragraphs(300))
+        try await wait(view, "root.textContent.includes('Paragraph 299')")
+
+        // With an editor in charge, its line counts and not the old place.
+        proxy.scroll(toLine: 100)
+        try await wait(view, "Math.abs(markdownScrollSync.currentLine() - 100) < 1")
+        _ = try await evaluate(view, "markdownPage.setStyle({}, { '--markdown-font-size': '12px' })")
+        try await wait(view, "Math.abs(markdownScrollSync.currentLine() - 100) < 1")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(reported.count, 1)
+    }
+
+    /// Scrolling right after the editor, for instance with the keyboard.
+    func testScrollingByHandRightAfterTheEditorIsReported() async throws {
+        let view = try await makeVisibleView()
+        let proxy = MarkdownScrollProxy()
+        var reported = [Double]()
+        proxy.onScroll = { reported.append($0) }
+        view.setScrollProxy(proxy)
+        view.setContent(paragraphs(300))
+        proxy.scroll(toLine: 300)
+        try await wait(view, "scrollY > 100")
+        _ = try await evaluate(view, "scrollBy(0, -500)")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(reported.count, 1)
+    }
+
+    func testLinesCannotBeForgedOrMiscounted() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            const line = selector => {
+                const element = root.querySelector(selector);
+                return Math.floor(markdownScrollSync.lineAt(element, element.getBoundingClientRect().top + 1));
+            };
+            markdownPage.render('<b data-lines="90,91" data-markdown-lines="90,91">x</b>\n\n# a\n\ntext\n\n# b');
+            if (line('h1:last-child') !== 6) return 'forged ' + line('h1:last-child');
+            const names = Array.from(root.querySelectorAll('*')).flatMap(element => element.getAttributeNames());
+            if (names.some(name => /^data-lines./.test(name))) return 'left behind ' + names;
+            // Carriage returns alone are line breaks too.
+            markdownPage.render('a\r\r# b\r\rc\r\r# d');
+            if (line('h1:last-child') !== 6) return 'returns ' + line('h1:last-child');
+            if (markdownScrollSync.lineForOffset(1e9) !== 7) return 'end ' + markdownScrollSync.lineForOffset(1e9);
+            // A short document, whose end is far above the bottom of the page.
+            markdownPage.render('a\n\nb\n\nlast');
+            if (line('p:last-child') !== 4) return 'short ' + line('p:last-child');
+            // A note is shown at the end, wherever it is written.
+            markdownPage.render('a[^n]\n\n[^n]: note\n\n' + 'text\n\n'.repeat(50));
+            if (line('.footnotes li p') !== 2) return 'note ' + line('.footnotes li p');
+            return 'right';
+        })()
+        """#)
+        XCTAssertEqual(result, "right")
+    }
+
+    func testClosedDetailsHaveNoPlaceOnThePage() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            const many = (word, n) => (word + '\n\n').repeat(n);
+            markdownPage.render(many('before', 100) + '<details><summary>s</summary>\n\n' + many('# inside', 100) + many('inside', 100) + '</details>\n\n' + many('after', 100) + '# end');
+            const line = 100 * 2 + 2 + 400 + 2 + 200;
+            const right = () => {
+                // Both ways, and on both sides of what is hidden.
+                const top = element => element.getBoundingClientRect().top + scrollY;
+                const all = root.querySelectorAll(':scope > p');
+                return Math.abs(markdownScrollSync.offsetForLine(line) - top(root.querySelector(':scope > h1'))) < 2 &&
+                    (!root.querySelector('details').open ||
+                        Math.abs(markdownScrollSync.offsetForLine(402) - top(root.querySelector('details p'))) < 20) &&
+                    Math.abs(markdownScrollSync.lineForOffset(top(all[50]) + 1) - 100) < 2 &&
+                    Math.abs(markdownScrollSync.lineForOffset(top(all[150]) + 1) - (604 + 100)) < 2;
+            };
+            const toggle = isOpen => {
+                root.querySelector('details').open = isOpen;
+                root.querySelector('details').dispatchEvent(new Event('toggle'));
+                return right();
+            };
+            return [right(), toggle(true), toggle(false)].join(' ');
+        })()
+        """#)
+        XCTAssertEqual(result, "true true true")
+    }
+
+    /// Text that only looks like a formula, and places where one must stay as it
+    /// is written.
+    func testDollarsThatAreNotFormulas() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            const same = ['`code\n$$x$$\nend`', '>```\n>$$x$$\n>```', '> - ```\n>   $$x$$\n>   ```', '[go](https://e.org/$$id$$)',
+                '[go](a(b)$$id$$ "t")', 'https://e.org/$$id$$', '[a]: https://e.org/$$id$$', 'text <a\nhref="$$x$$">q</a>',
+                '$$ 是价格标记\n今天优惠 50%，只收半价\n结束也用 $$', '$$ is a mark\nand so is $$', '花了 $$，又花了 $$ 钱', '    $$x$$',
+                '>     $$x$$', '`` a $$x$$ ` $$y$$ ``', 'text\n<div>$$x$$</div>', '$$', '$$\n\ntext', '\\$$x$$'];
+            for (const text of same) if (markdownMath(text) !== text) return JSON.stringify([text, markdownMath(text)]);
+            const mark = String.fromCharCode(0xE000);
+            const formulas = [['a ` b $$x_1$$', 'a ` b `KaTeX:x_1`'], ['- `a\n  $$x$$`\n- $$y$$', '- `a\n  $$x$$`\n- `KaTeX:y`'],
+                ['$$x$$ and $$y$$', '`KaTeX:x` and `KaTeX:y`'], ['$$面积=长×宽$$', '`KaTeX:' + mark + '面积=长×宽`'],
+                ['$$a = 1 % c\n+ 2$$\nb', '`KaTeX:' + mark + 'a = 1 + 2`\n\nb'], ['$$\na\n\nb\n$$', '`KaTeX:' + mark + 'a  b`\n\n\n\n'],
+                ['<div>\n$$x$$\n</div>\n\n$$x$$', '<div>\n$$x$$\n</div>\n\n`KaTeX:' + mark + 'x`'], ['a <b $$x$$', 'a <b `KaTeX:x`']];
+            for (const [text, wanted] of formulas) if (markdownMath(text) !== wanted) return JSON.stringify([text, markdownMath(text)]);
+            return 'fine';
+        })()
+        """#)
+        XCTAssertEqual(result, "fine")
+    }
+
+    // MARK: - Hostile documents
+
+    /// Controls in a form, and named images, hide properties behind their names.
+    func testNamesInADocumentDoNotBreakThePage() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, """
+        (() => {
+            for (const text of ['<form><input name="replaceWith">a</form>', '<form><input id="childNodes"><input id="localName">b</form>',
+                '<img name="createElement" src="data:image/png;base64,AA">c', '<form><form><input name="attributes">d</form></form>']) {
+                markdownPage.render(text);
+                if (typeof document.createElement !== 'function' || root.querySelector('form,input,[name]') ||
+                    root.textContent.includes('<')) return text;
+            }
+            return root.textContent.trim();
+        })()
+        """)
+        XCTAssertEqual(result, "d")
+    }
+
+    func testNothingIsLogged() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, "['log','warn','error','info','debug'].every(name => String(console[name]) === '() => {}')")
+        XCTAssertEqual(result, "true")
+    }
+
+    func testBlockedVideoLinksToTheOriginal() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, """
+        (() => { markdownPage.render('[说明](https://example.org/movie.mp4)');
+        return root.querySelector('a.markdown-blocked-image')?.href + root.querySelectorAll('video').length; })()
+        """)
+        XCTAssertEqual(result, "https://example.org/movie.mp40")
+    }
+
+    /// Whatever goes wrong, the previous document must not stand in for this one.
+    func testUnrenderableDocumentIsShownAsText() async throws {
+        let view = try await makeView()
+        view.setContent("first")
+        try await wait(view, "root.textContent.includes('first')")
+        _ = try await evaluate(view, "(window.original = markdown.default, markdown.default = () => { throw new Error() })")
+        view.setContent("a < *b*")
+        try await wait(view, "root.textContent === 'a < *b*'")
+        _ = try await evaluate(view, "(markdown.default = window.original)")
+        view.setContent("*c*")
+        try await wait(view, "root.innerHTML.trim() === '<p><em>c</em></p>'")
+    }
+
+    /// As a navigation, a jump would leave part of the document in the address.
+    func testFootnotesJumpWithoutNavigating() async throws {
+        let view = try await makeView()
+        view.setContent("a[^private]\n\n" + String(repeating: "line\n\n", count: 200) + "[^private]: note")
+        try await wait(view, "root.querySelector('.footnotes') !== null")
+        _ = try await evaluate(view, "root.querySelector('sup a').click()")
+        try await wait(view, "scrollY > 1000")
+        let place = try await evaluate(view, "location.href + history.length")
+        XCTAssertEqual(place, "markdown-preview://preview/index.html1")
+        let cleared = try await evaluate(view, "(history.replaceState(null, '', '#private'), markdownPage.clear(), location.href)")
+        XCTAssertEqual(cleared, "markdown-preview://preview/index.html")
+    }
+
+    func testPageThatLoadsAgainGetsTheDocumentBack() async throws {
+        let view = try await makeView()
+        view.setContent("still here")
+        try await wait(view, "root.textContent.includes('still here')")
+        view.page?.load()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        try await wait(view, "root.textContent.includes('still here')")
+    }
+
+    // MARK: - Reading position
+
+    func testClosedDetailsAreMeasuredOnce() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, """
+        (() => {
+            const text = n => Array.from({ length: n }, (_, i) => 'p' + i).join('\\n\\n');
+            markdownPage.render(text(50) + '\\n\\n<details><summary>s</summary>\\n\\n' + text(3000) + '\\n\\n</details>\\n\\n' + text(50));
+            return root.querySelectorAll('p').length;
+        })()
+        """)
+        XCTAssertEqual(result, "3100")
+        try await Task.sleep(nanoseconds: 200_000_000)
+        let counts = try await evaluate(view, """
+        (() => {
+            let count = 0;
+            const measure = Element.prototype.getBoundingClientRect;
+            Element.prototype.getBoundingClientRect = function () { count += 1; return measure.call(this); };
+            keepReadingPosition(() => {}); count = 0; keepReadingPosition(() => {});
+            Element.prototype.getBoundingClientRect = measure;
+            return count < 100;
+        })()
+        """)
+        XCTAssertEqual(counts, "true")
+    }
+
+    func testOpeningDetailsKeepsThePlace() async throws {
+        let view = try await makeVisibleView()
+        view.setContent("<details><summary>s</summary>\n\n" + String(repeating: "inside\n\n", count: 300) + "</details>\n\n"
+            + String(repeating: "after\n\n", count: 300))
+        try await wait(view, "root.querySelectorAll('p').length === 600")
+        _ = try await evaluate(view, "scrollTo(0, 1)")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        _ = try await evaluate(view, "root.querySelector('details').open = true")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        // Keeping the old anchor would follow the paragraph that moved away.
+        view.frame.size.width = 300
+        view.layoutIfNeededForTests()
+        try await wait(view, "innerWidth === 300")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let top = try await evaluate(view, "scrollY < 200")
+        XCTAssertEqual(top, "true")
     }
 
     // MARK: - Reuse
@@ -451,6 +720,44 @@ final class PreviewPageTests: XCTestCase {
         return view
     }
 
+    /// A view in a window. Elsewhere WebKit does not draw, and a page that is not
+    /// drawn has no scroll events. The window is transparent and lets clicks pass.
+    private func makeVisibleView() async throws -> MarkdownWebView {
+        let view = try await makeView()
+        #if os(OSX)
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0.01
+        window.ignoresMouseEvents = true
+        window.contentView?.addSubview(view)
+        window.orderFrontRegardless()
+        // Draw even behind other windows, or while the screen is locked.
+        let setting = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
+        if let webView = view.page?.webView, webView.responds(to: setting) {
+            typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+            unsafeBitCast(webView.method(for: setting), to: Setter.self)(webView, setting, false)
+        }
+        addTeardownBlock { @MainActor in window.close() }
+        #else
+        let window = UIWindow(frame: view.frame)
+        window.addSubview(view)
+        window.isHidden = false
+        addTeardownBlock { @MainActor in window.isHidden = true }
+        #endif
+        _ = try await evaluate(view, "requestAnimationFrame(() => { window.isDrawn = true; })")
+        for _ in 0..<200 {
+            if try await evaluate(view, "window.isDrawn === true") == "true" {
+                // The page settles into its size before it reports anything.
+                try await Task.sleep(nanoseconds: 300_000_000)
+                return view
+            }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let state = try await evaluate(view, "document.visibilityState")
+        throw XCTSkip("\(state): the page is not drawn here, so it cannot be scrolled by hand")
+    }
+
     private func evaluate(_ view: MarkdownWebView, _ expression: String) async throws -> String {
         try await evaluate(XCTUnwrap(view.page), expression)
     }
@@ -476,5 +783,15 @@ final class PreviewPageTests: XCTestCase {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         XCTFail("never became true: \(condition)", file: file, line: line)
+    }
+}
+
+private extension MarkdownWebView {
+    func layoutIfNeededForTests() {
+        #if os(OSX)
+        layoutSubtreeIfNeeded()
+        #else
+        layoutIfNeeded()
+        #endif
     }
 }

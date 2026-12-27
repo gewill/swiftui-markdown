@@ -7,6 +7,12 @@ const markdownScrollSync = (() => {
     const root = document.getElementById('__markdown_preview__');
     const positionedTags = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'pre', 'tr', 'hr']);
 
+    // The lines pass through the HTML under a name the document cannot guess, or
+    // it could place blocks wherever it likes.
+    const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => String.fromCharCode(97 + byte % 26)).join('');
+    const property = `dataLines${nonce}`;
+    const attribute = `data-lines${nonce}`;
+
     // The lines of an element, relative to the piece it was rendered from: an
     // edit further up moves a piece without rendering it again.
     const linesOf = new WeakMap();
@@ -15,24 +21,26 @@ const markdownScrollSync = (() => {
     let lineCount = 0;
 
     let isReporting = false;
+    // The line the editor asked for, until someone scrolls the page.
     let requestedLine = null;
-    let ignoresScrollUntil = 0;
+    // Where the last scroll made by a script ended.
+    let expectedOffset = null;
+    let settlesUntil = 0;
     let frame = 0;
 
     /// Writes the lines of a parsed node into the HTML it turns into.
     function annotate(node) {
         if (positionedTags.has(node.tagName) && node.position?.start?.line) {
-            node.properties.dataMarkdownLines = `${node.position.start.line - 1},${node.position.end.line}`;
+            node.properties[property] = `${node.position.start.line - 1},${node.position.end.line}`;
         }
     }
 
     /// Takes the lines back out of the HTML, so that nodes still compare equal
     /// after they have moved.
     function collect(fragment) {
-        for (const element of fragment.querySelectorAll('[data-markdown-lines]')) {
-            const lines = element.getAttribute('data-markdown-lines').split(',').map(Number);
-            element.removeAttribute('data-markdown-lines');
-            if (lines.length === 2 && lines.every(Number.isFinite)) linesOf.set(element, lines);
+        for (const element of fragment.querySelectorAll(`[${attribute}]`)) {
+            linesOf.set(element, element.getAttribute(attribute).split(',').map(Number));
+            element.removeAttribute(attribute);
         }
     }
 
@@ -49,9 +57,13 @@ const markdownScrollSync = (() => {
     function didRender(newPieces) {
         pieces = newPieces;
         blocks = null;
-        // Typing changes the height of the page. Stay with the editor.
-        if (requestedLine !== null) scrollToLine(requestedLine);
+        if (!isReporting) return;
+        // Typing changes the height of the page. Stay with the editor, or at
+        // least do not take it for someone scrolling.
+        if (!follow()) expectScroll();
     }
+
+    const breaks = source => (source.match(/\r\n|\r|\n/g) || []).length;
 
     /// Every element with a line, in the order of the page and of the text.
     function allBlocks() {
@@ -59,20 +71,23 @@ const markdownScrollSync = (() => {
         blocks = [];
         let first = 0;
         for (const { source, nodes } of pieces) {
+            // What a closed <details> holds has no place on the page. Only raw
+            // HTML can hide anything, and looking takes time.
+            const mayHide = source.includes('<');
             for (const node of nodes) {
                 if (node.nodeType !== Node.ELEMENT_NODE) continue;
                 // Notes are gathered at the end, away from where they are written.
                 if (node.matches('.footnotes')) continue;
                 for (const element of [node, ...node.querySelectorAll('*')]) {
                     const lines = linesOf.get(element);
-                    if (!lines) continue;
+                    if (!lines || (mayHide && element.getClientRects().length === 0)) continue;
                     const start = first + lines[0];
                     // A list item and its first paragraph start on the same line.
                     if (blocks.length && start <= blocks[blocks.length - 1].start) continue;
                     blocks.push({ element, start, end: first + lines[1] });
                 }
             }
-            first += source.split('\n').length - 1;
+            first += breaks(source);
         }
         lineCount = first + 1;
         return blocks;
@@ -118,9 +133,9 @@ const markdownScrollSync = (() => {
         return a[to] + progress * (b[to] - a[to]);
     }
 
-    const offsetForLine = line =>
+    const offsetForLine = line => allBlocks() && line >= lineCount ? contentHeight() :
         interpolate(segments(last(allBlocks(), block => block.start <= line)), line, 0, 1);
-    const lineForOffset = offset =>
+    const lineForOffset = offset => allBlocks() && offset >= contentHeight() ? lineCount :
         interpolate(segments(last(allBlocks(), block => top(block) <= offset)), offset, 1, 0);
 
     // Lining up the top edges would leave the ends apart, since the two sides
@@ -140,46 +155,80 @@ const markdownScrollSync = (() => {
         const distance = height - window.innerHeight;
         if (distance <= 0) return;
         const target = Math.round(offsetForLine(line) / height * distance);
-        if (Math.abs(target - window.scrollY) < 1) return;
-        ignoreScrolling();
-        window.scrollTo(window.scrollX, target);
+        if (Math.abs(target - window.scrollY) >= 1) window.scrollTo(window.scrollX, target);
+        expectScroll();
     }
 
-    /// Scrolling that nobody did with their own hands must not move the editor.
-    /// Its events arrive a little later, and cannot be told apart.
-    function ignoreScrolling() {
-        ignoresScrollUntil = performance.now() + 150;
+    /// Returns to the line the editor asked for. False if someone has scrolled
+    /// the page since, or nobody ever asked.
+    function follow() {
+        if (requestedLine === null) return false;
+        scrollToLine(requestedLine);
+        return true;
+    }
+
+    /// Call after a script has scrolled. The event arrives later, and must not
+    /// move the editor.
+    function expectScroll() {
+        expectedOffset = window.scrollY;
     }
 
     function setReporting(isOn) {
         isReporting = isOn;
+        requestedLine = null;
+        expectedOffset = null;
+        cancelAnimationFrame(frame);
     }
 
     function reset() {
-        isReporting = false;
-        requestedLine = null;
-        cancelAnimationFrame(frame);
+        setReporting(false);
+        settlesUntil = 0;
         didRender([]);
+    }
+
+    /// The line at a point of the page. The element there knows best: notes are
+    /// gathered at the end, away from the text around them.
+    function lineAt(target, clientY) {
+        for (let element = target; element && element !== root; element = element.parentElement) {
+            const lines = linesOf.get(element);
+            if (!lines) continue;
+            let top = element;
+            while (top.parentElement !== root) top = top.parentElement;
+            let first = 0;
+            for (const { source, nodes } of pieces) {
+                if (nodes.includes(top)) break;
+                first += breaks(source);
+            }
+            const rect = element.getBoundingClientRect();
+            const progress = rect.height > 0 ? Math.min(0.999, Math.max(0, (clientY - rect.top) / rect.height)) : 0;
+            return first + lines[0] + progress * (lines[1] - lines[0]);
+        }
+        return lineForOffset(clientY + window.scrollY);
     }
 
     const post = (name, line) => window.webkit?.messageHandlers[name].postMessage(line);
 
     window.addEventListener('scroll', () => {
-        if (!isReporting || performance.now() < ignoresScrollUntil) return;
+        if (!isReporting || performance.now() < settlesUntil) return;
+        if (expectedOffset !== null && Math.abs(window.scrollY - expectedOffset) < 1.5) return;
         // Whoever scrolls the page leads from here on.
+        expectedOffset = null;
         requestedLine = null;
         cancelAnimationFrame(frame);
         frame = requestAnimationFrame(() => post('mdPreviewDidScroll', currentLine()));
     }, { passive: true });
-    window.addEventListener('resize', ignoreScrolling);
-    for (const type of ['touchstart', 'wheel']) {
-        window.addEventListener(type, () => { ignoresScrollUntil = 0; }, { passive: true });
+    // WebKit moves the page by itself for a moment after its size has changed.
+    window.addEventListener('resize', () => { settlesUntil = performance.now() + 150; });
+    for (const type of ['touchstart', 'wheel', 'mousedown', 'keydown']) {
+        window.addEventListener(type, () => { settlesUntil = 0; }, { passive: true });
     }
+    // Opening a <details> brings out what it holds. The event does not bubble.
+    root.addEventListener('toggle', () => { blocks = null; }, true);
 
     root.addEventListener('dblclick', event => {
         if (!isReporting || event.target.closest('a, .copied')) return;
-        post('mdPreviewDidOpenSource', lineForOffset(event.clientY + window.scrollY));
+        post('mdPreviewDidOpenSource', lineAt(event.target, event.clientY));
     });
 
-    return { annotate, collect, transfer, didRender, scrollToLine, currentLine, offsetForLine, lineForOffset, setReporting, reset };
+    return { annotate, collect, transfer, didRender, scrollToLine, follow, expectScroll, currentLine, offsetForLine, lineForOffset, lineAt, setReporting, reset };
 })();

@@ -182,7 +182,7 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
     /// when someone follows one: a document must not open anything by itself.
     public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? false
-        switch Self.policy(for: navigationAction.request.url, isLink: navigationAction.navigationType == .linkActivated, isMainFrame: isMainFrame) {
+        switch Self.policy(for: navigationAction.request.url, type: navigationAction.navigationType, isMainFrame: isMainFrame) {
         case .allow:
             decisionHandler(.allow)
         case .open(let url):
@@ -199,15 +199,17 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
         case cancel
     }
 
-    static func policy(for url: URL?, isLink: Bool, isMainFrame: Bool) -> NavigationPolicy {
+    static func policy(for url: URL?, type: WKNavigationType, isMainFrame: Bool) -> NavigationPolicy {
         guard let url = url else {
             return .cancel
         }
         if url.scheme == PreviewResources.scheme {
-            // Loading the page itself, or jumping to a footnote inside it.
-            return isMainFrame && PreviewResources.isPage(url) ? .allow : .cancel
+            // Only the host loads the page. A link to it would lose the document
+            // or pick the page that allows remote images. Jumps to a footnote
+            // never get here: main.js scrolls to it.
+            return type == .other && isMainFrame && PreviewResources.isPage(url) ? .allow : .cancel
         }
-        return isLink ? .open(url) : .cancel
+        return type == .linkActivated ? .open(url) : .cancel
     }
 
     /// The content process can be killed under memory pressure. Without this the
@@ -247,6 +249,8 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
         }
         scrollProxy = proxy
         proxy?.view = self
+        // What the last one asked for no longer counts.
+        requestedLine = nil
         if pageLoaded {
             reportScrolling()
         }
@@ -558,6 +562,11 @@ extension MarkdownWebView: WKScriptMessageHandler {
         // is Ready
         if message.name == Constants.mdPreviewDidReady {
             page?.isReady = true
+            if pageLoaded {
+                // The page was loaded a second time, and is empty again.
+                pageLoaded = false
+                requeueEverything()
+            }
             flushPendingUpdates()
             return
         }

@@ -27,6 +27,8 @@ adds on top of that baseline.
   description, linking to the original.
 - The debug warning about calls before the page is ready no longer prints the
   document.
+- Following a link to the preview's own page no longer replaces the document.
+- The renderer's console output is turned off, since it quotes the document.
 
 ### Added
 

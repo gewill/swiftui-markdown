@@ -23,6 +23,9 @@ import SwiftUI
 /// let line = line(at: progress * contentHeight)
 /// ```
 ///
+/// Likewise, call ``scroll(toLine:)`` only when someone scrolls the editor, and
+/// not for the scrolling that ``onScroll`` causes. The two would push each other.
+///
 /// This is a plain object rather than observed state, because it is used for
 /// every frame of a scroll and none of them should update a view.
 public final class MarkdownScrollProxy {
