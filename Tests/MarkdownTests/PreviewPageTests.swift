@@ -413,7 +413,9 @@ final class PreviewPageTests: XCTestCase {
         first.scroll(toLine: 300)
         try await wait(view, "scrollY > 100")
         view.setScrollProxy(nil)
+        try await Task.sleep(nanoseconds: 300_000_000)
         _ = try await evaluate(view, "scrollTo(0, 0)")
+        try await Task.sleep(nanoseconds: 300_000_000)
         view.setContent("New\n\n" + paragraphs(300))
         try await wait(view, "root.textContent.includes('New')")
         let offset = try await evaluate(view, "scrollY")
@@ -459,6 +461,25 @@ final class PreviewPageTests: XCTestCase {
         try await wait(view, "Math.abs(markdownScrollSync.currentLine() - 100) < 1")
         try await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertEqual(reported.count, 1)
+    }
+
+    /// On iOS the page hears about each scroll again a moment later, when it may
+    /// already be somewhere else.
+    func testFollowingAFastEditorIsNotReported() async throws {
+        let view = try await makeVisibleView()
+        let proxy = MarkdownScrollProxy()
+        var reported = [Double]()
+        proxy.onScroll = { reported.append($0) }
+        view.setScrollProxy(proxy)
+        view.setContent(paragraphs(300))
+        try await wait(view, "root.textContent.includes('Paragraph 299')")
+        for step in 0..<90 {
+            proxy.scroll(toLine: 300 + 300 * sin(Double(step) / 6))
+            try await Task.sleep(nanoseconds: 11_000_000)
+        }
+        try await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertEqual(reported, [])
+        try await wait(view, "Math.abs(markdownScrollSync.currentLine() - \(300 + 300 * sin(89.0 / 6))) < 1")
     }
 
     /// Scrolling right after the editor, for instance with the keyboard.

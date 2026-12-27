@@ -23,8 +23,8 @@ const markdownScrollSync = (() => {
     let isReporting = false;
     // The line the editor asked for, until someone scrolls the page.
     let requestedLine = null;
-    // Where the last scroll made by a script ended.
-    let expectedOffset = null;
+    // Where the last scrolls made by a script ended, and when.
+    let expected = [];
     let settlesUntil = 0;
     let frame = 0;
 
@@ -168,15 +168,21 @@ const markdownScrollSync = (() => {
     }
 
     /// Call after a script has scrolled. The event arrives later, and must not
-    /// move the editor.
+    /// move the editor. On iOS there is a second one, once the scroll view has
+    /// caught up, when the page may already be somewhere else.
     function expectScroll() {
-        expectedOffset = window.scrollY;
+        const now = performance.now();
+        expected = expected.filter(({ time }) => now - time < 500);
+        expected.push({ offset: window.scrollY, time: now });
     }
+
+    const isExpected = () => expected.some(({ offset, time }, index) => Math.abs(window.scrollY - offset) < 1.5 &&
+        (index === expected.length - 1 || performance.now() - time < 500));
 
     function setReporting(isOn) {
         isReporting = isOn;
         requestedLine = null;
-        expectedOffset = null;
+        expected = [];
         cancelAnimationFrame(frame);
     }
 
@@ -210,9 +216,9 @@ const markdownScrollSync = (() => {
 
     window.addEventListener('scroll', () => {
         if (!isReporting || performance.now() < settlesUntil) return;
-        if (expectedOffset !== null && Math.abs(window.scrollY - expectedOffset) < 1.5) return;
+        if (isExpected()) return;
         // Whoever scrolls the page leads from here on.
-        expectedOffset = null;
+        expected = [];
         requestedLine = null;
         cancelAnimationFrame(frame);
         frame = requestAnimationFrame(() => post('mdPreviewDidScroll', currentLine()));
