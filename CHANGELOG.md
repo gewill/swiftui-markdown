@@ -29,8 +29,9 @@ adds on top of that baseline.
   document.
 - Following a link to the preview's own page no longer replaces the document.
 - The renderer's console output is turned off, since it quotes the document.
-- Inline styles in raw HTML are limited to the look of the text. A pasted link
-  could be laid over the whole preview.
+- Nothing in a document can be laid over the rest of it. A pasted link could
+  cover the whole preview, so inline styles are limited to the look of the text,
+  and drawings and linked formulas are cut off at their edges.
 - Links go through the environment's `openURL`, as documented. A handler set by
   the host was never asked.
 

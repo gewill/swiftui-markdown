@@ -337,10 +337,12 @@ final class PreviewPageTests: XCTestCase {
                 'see `code\n2. $$x$$ end` done', '`a\n$$\nx\n$$\nb`',
                 '\uFEFF~~~\n$$x$$\n~~~', '`x`$$a$$`b`', '|a|b|\n|-|-|\n|$$|$$|', '|a|\n|-|\n|$$|x|$$|', '[a](myapp://p(a(b))/$$id$$)', '[a](u "t ) $$x$$")',
                 '[$$a$$]\n\n[$$a$$]: https://e.org', '![fee $$x$$](https://e.org/a.png)', 'myapp://x/$$id$$', '$$Profit$$Loss$$', '$$I am here$$',
-                '$$\nTo be or not to be\n$$', '<a title="b > $$x$$">c</a>'];
+                '$$\nTo be or not to be\n$$', '<a title="b > $$x$$">c</a>',
+                '人均 $$-$$$，不贵', 'price: $$~$$$', 'T$$T T$$T', '($$)/($$)', 'cd $$HOME/$$USER', '人均 $$100$$ 元', '|a|\n|-|\n| ` |\n| `a $$x$$ b` |',
+                '<span title="a>b">\n$$x$$\n</span>', "<https://e.org/'$$x$$>"];
             for (const text of same) if (markdownMath(text) !== text) return JSON.stringify([text, markdownMath(text)]);
             const mark = String.fromCharCode(0xE000);
-            const formulas = [['a ` b $$x_1$$', 'a ` b `KaTeX:x_1`'], ['- `a\n  $$x$$`\n- $$y$$', '- `a\n  $$x$$`\n- `KaTeX:y`'],
+            const formulas = [['a ` b $$x_1$$', 'a ` b ``KaTeX:x_1``'], ['it`s\nE=$$x$$，``', 'it`s\nE=``KaTeX:x``，``'], ['- `a\n  $$x$$`\n- $$y$$', '- `a\n  $$x$$`\n- `KaTeX:y`'],
                 ['$$x$$ and $$y$$', '`KaTeX:x` and `KaTeX:y`'], ['$$面积=长×宽$$', '`KaTeX:' + mark + '面积=长×宽`'],
                 ['$$a = 1 % c\n+ 2$$\nb', '`KaTeX:' + mark + 'a = 1 \\% c + 2\n{}`\nb'],
                 ['$$\na\n\nb\n$$', '`KaTeX:' + mark + 'a b\n{}\n{}\n{}\n{}`'], ['- a\n  $$\n  x\n  $$\n- b', '- a\n  `KaTeX:' + mark + 'x\n{}\n{}`\n- b'],
@@ -432,12 +434,23 @@ final class PreviewPageTests: XCTestCase {
     // MARK: - Hostile documents
 
     func testNothingCanCoverThePage() async throws {
-        let view = try await makeView()
+        let view = try await makeVisibleView()
         let result = try await evaluate(view, """
         (() => {
+            if (!document.elementFromPoint(200, 100)) return 'nothing to hit';
             // Classes of the formula stylesheet place things as well.
             markdownPage.render('<span class="katex"><a class="halfarrow-left" style="top:0;left:0;width:100%;height:100%" href="https://example.org"></a></span>\\n\\n' + 'text\\n\\n'.repeat(60));
             for (let y = 100; y < 800; y += 100) if (document.elementFromPoint(200, y)?.closest('a')) return 'class';
+            const reaches = ['<a href="https://example.org"><svg width="1" height="1" overflow="visible"><rect x="-3000" y="-3000" width="9000" height="9000" fill="transparent"/></svg></a>',
+                '[$$\\\\smash{\\\\rule[-90em]{90em}{90em}}$$](https://example.org)', '[$$\\\\hspace{-50em}\\\\smash{\\\\rule[-90em]{90em}{90em}}$$](https://example.org)'];
+            for (const link of reaches) {
+                markdownPage.render('text\\n\\n'.repeat(5) + link + '\\n\\n' + 'text\\n\\n'.repeat(60));
+                if (!root.querySelector('a')) return 'missing ' + link;
+                for (const p of Array.from(root.querySelectorAll('p')).filter(p => p.textContent === 'text').slice(0, 15)) {
+                    const rect = p.getBoundingClientRect();
+                    if (document.elementFromPoint(20, rect.top + rect.height / 2)?.closest('a')) return link;
+                }
+            }
             const covers = ['position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:9999', 'position:absolute;inset:0', 'display:block;height:9999px;margin-top:-9999px',
                 'transform:scale(99);display:inline-block', 'float:left;width:100%;height:2000px;margin:-1000px'];
             for (const style of covers) for (const holder of ['', 'katex']) {
@@ -591,7 +604,7 @@ final class PreviewPageTests: XCTestCase {
         (() => {
             const time = text => { const start = performance.now(); markdownMath(text); return performance.now() - start; };
             const slow = [];
-            for (const part of ['$$\nx\n$$\n', '$$\n\nx\n$$\n', 'x$$y$$ ', 'a$$', '![', '](', ']((', '<a "', '<code>', '<!--', '` `` ', '$$ a ', '> $$\n']) {
+            for (const part of ['$$\nx\n$$\n', '$$\n\nx\n$$\n', 'x$$y$$ ', 'a$$', '![', '](', ']((', '<a "', '<code>', '<!--', '` `` ', '$$ a ', '> $$\n', '<a', '<a b', ' $$', '|$$x$$', '`$$x$$']) {
                 const taken = time('$$ ' + part.repeat(100000 / part.length));
                 if (taken > 1500) slow.push(part + taken);
             }
