@@ -76,9 +76,13 @@ final class PreviewPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         return spare ?? PreviewPage()
     }
 
+    /// Waits for the main run loop. A web view made before the app has started,
+    /// as in `App.init`, crashes in UIKit's gesture handling when first touched.
     static func prewarm() {
-        if spare == nil {
-            keep(PreviewPage())
+        DispatchQueue.main.async {
+            if spare == nil {
+                keep(PreviewPage())
+            }
         }
     }
 
