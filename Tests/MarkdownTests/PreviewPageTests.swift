@@ -350,7 +350,8 @@ final class PreviewPageTests: XCTestCase {
             for (const text of ['<form><input name="replaceWith">a</form>', '<form><input id="childNodes"><input id="localName">b</form>',
                 '<img name="createElement" src="data:image/png;base64,AA">c', '<form><form><input name="attributes">d</form></form>']) {
                 markdownPage.render(text);
-                if (typeof document.createElement !== 'function' || root.querySelector('form,input,[name]')) return text;
+                if (typeof document.createElement !== 'function' || root.querySelector('form,input,[name]') ||
+                    root.textContent.includes('<')) return text;
             }
             return root.textContent.trim();
         })()
@@ -439,10 +440,15 @@ final class PreviewPageTests: XCTestCase {
         view.setContent("<details><summary>s</summary>\n\n" + String(repeating: "inside\n\n", count: 300) + "</details>\n\n"
             + String(repeating: "after\n\n", count: 300))
         try await wait(view, "root.querySelectorAll('p').length === 600")
-        _ = try await evaluate(view, "(scrollTo(0, 1), root.querySelector('details').open = true)")
+        _ = try await evaluate(view, "scrollTo(0, 1)")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        _ = try await evaluate(view, "root.querySelector('details').open = true")
         try await Task.sleep(nanoseconds: 300_000_000)
         // Keeping the old anchor would follow the paragraph that moved away.
-        _ = try await evaluate(view, "markdownPage.setStyle({}, { '--markdown-font-size': '18px' })")
+        view.frame.size.width = 300
+        view.layoutIfNeededForTests()
+        try await wait(view, "innerWidth === 300")
+        try await Task.sleep(nanoseconds: 300_000_000)
         let top = try await evaluate(view, "scrollY < 200")
         XCTAssertEqual(top, "true")
     }
@@ -524,5 +530,15 @@ final class PreviewPageTests: XCTestCase {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         XCTFail("never became true: \(condition)", file: file, line: line)
+    }
+}
+
+private extension MarkdownWebView {
+    func layoutIfNeededForTests() {
+        #if os(OSX)
+        layoutSubtreeIfNeeded()
+        #else
+        layoutIfNeeded()
+        #endif
     }
 }
