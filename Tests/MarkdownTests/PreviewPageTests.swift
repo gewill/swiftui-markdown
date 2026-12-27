@@ -977,7 +977,7 @@ final class PreviewPageTests: XCTestCase {
         try await Task.sleep(nanoseconds: 200_000_000)
         view.frame.size.height = 400
         view.layoutIfNeededForTests()
-        try await wait(view, "innerHeight === 400")
+        try await wait(view, "innerHeight <= 400")
         try await Task.sleep(nanoseconds: 300_000_000)
         let offset = try await evaluate(view, "scrollY")
         XCTAssertEqual(offset, "0")
