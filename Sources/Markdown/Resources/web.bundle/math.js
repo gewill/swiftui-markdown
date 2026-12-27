@@ -3,7 +3,7 @@
 // of a formula for its own.
 //
 // When in doubt it is text: a formula left alone can still be read, while text
-// taken for a formula loses its spaces and whatever follows a %.
+// taken for a formula loses its spaces.
 //
 // Every line stays on its line, so positions in the rendered page still refer
 // to the text the host app has.
@@ -12,34 +12,161 @@
 /// the private use area, so it means nothing in a document.
 const displayMathMark = '\uE000';
 
-const markdownMath = (() => {
-    const codeSpan = (formula, isDisplay) => {
-        // Newlines in a formula are spaces, but they also end a % comment.
-        const source = formula.split('\n').map(line => line.replace(/(^|[^\\])%.*$/, '$1').trim()).join(' ').trim();
-        if (!source || source.includes('`')) return null;
-        return `\`KaTeX:${isDisplay ? displayMathMark : ''}${source}\``;
+/// Tells what each line of a document is, as far as formulas are concerned.
+const markdownLines = (() => {
+    const quote = /^ {0,3}> ?/;
+    const item = /^ {0,3}(?:[-+*]|(\d{1,9})[.)])(?= |$)/;
+    const rule = /^ {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})$/;
+    const underline = /^ {0,3}(?:=+|-+) *$/;
+    const heading = /^ {0,3}#{1,6}(?: |$)/;
+    const definition = /^ {0,3}\[[^\]]*\]:/;
+    const openFence = /^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$/;
+    // What starts raw HTML, and what ends it: the end of a tag, or a blank line.
+    const raw = [
+        [/^ {0,3}<(?:pre|script|style|textarea)(?=[ >]|$)/i, /<\/(?:pre|script|style|textarea)>/i],
+        [/^ {0,3}<!--/, /-->/], [/^ {0,3}<\?/, /\?>/], [/^ {0,3}<!\[CDATA\[/, /\]\]>/], [/^ {0,3}<![a-z]/i, />/],
+        [new RegExp('^ {0,3}</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|' +
+            'details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|' +
+            'html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|' +
+            'summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ >]|/>|$)', 'i'), null]
+    ];
+    const lonelyTag = /^ {0,3}<\/?[a-z][^<>]*> *$/i;
+
+    // The line below the head of a table.
+    const delimiterRow = /^ {0,3}(?=.*\|)\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$/;
+
+    const columns = row => row.trim().replace(/^\||\\.|\|$/g, '').split('|').length;
+
+    // Nothing is open. A paragraph of one line may turn out to be the head of a
+    // table with as many columns as `head` says.
+    const nothing = { containers: [], fence: null, html: null, isParagraph: false, head: 0, isTable: false,
+        isIndentedCode: false, isEmptyItem: false };
+
+    const expand = line => {
+        if (!line.includes('\t')) return line;
+        let result = '';
+        for (const character of line) result += character === '\t' ? ' '.repeat(4 - result.length % 4) : character;
+        return result;
     };
+    const indentOf = line => line.length - line.trimStart().length;
 
+    /// Takes the quotes and list items that are open off a line.
+    function unwrap(line, containers) {
+        let rest = line;
+        let depth = 0;
+        for (const indent of containers) {
+            // A quote is 0, a list item the width of its marker.
+            if (indent === 0) {
+                if (!quote.test(rest)) break;
+                rest = rest.replace(quote, '');
+            } else if (rest.trim() === '') {
+                rest = '';
+            } else if (indentOf(rest) >= indent) {
+                rest = rest.slice(indent);
+            } else {
+                break;
+            }
+            depth += 1;
+        }
+        return { rest, depth };
+    }
+
+    /// `state` is what the lines above have left open. Returns the state after
+    /// the line, whether the line is `text`, and whether it goes on with the
+    /// paragraph above. `rest` is the line without its containers.
+    function read(line, state) {
+        let { containers, fence, html } = state;
+        const { isParagraph, head, isTable, isIndentedCode, isEmptyItem } = state;
+        let { rest, depth } = unwrap(expand(line), containers);
+        const isInside = depth === containers.length;
+        const done = (change, extra) => ({
+            state: { ...nothing, containers, ...change }, isText: false, continues: false, rest, ...extra
+        });
+
+        if (fence && isInside) {
+            const close = /^ {0,3}(`{3,}|~{3,}) *$/.exec(rest);
+            const isClosed = close && close[1][0] === fence[0] && close[1].length >= fence.length;
+            return done({ fence: isClosed ? null : fence });
+        }
+        if (html && isInside && (html.end || rest.trim() !== '')) {
+            return done({ html: html.end && html.end.test(rest) ? null : html });
+        }
+
+        const opened = [];
+        while (true) {
+            if (quote.test(rest)) {
+                rest = rest.replace(quote, '');
+                opened.push(0);
+                continue;
+            }
+            const marker = item.exec(rest);
+            if (!marker || rule.test(rest)) break;
+            const after = rest.slice(marker[0].length);
+            const isEmpty = after.trim() === '';
+            // Only some lists can start right below a paragraph, or code.
+            if ((isParagraph || isIndentedCode) && isInside && !opened.length && (isEmpty || (marker[1] && Number(marker[1]) !== 1))) break;
+            const space = isEmpty || indentOf(after) > 4 ? 1 : indentOf(after);
+            rest = rest.slice(marker[0].length + space);
+            opened.push(marker[0].length + space);
+        }
+
+        // Text goes on with a paragraph even without the marks of its containers.
+        const continues = isParagraph && !opened.length && !(isTable && (!isInside || indentOf(rest) >= 4));
+        const outer = containers;
+        containers = [...containers.slice(0, depth), ...opened];
+        if (rest.trim() === '') {
+            // An item that starts with an empty line ends with a second one.
+            if (isEmptyItem && isInside && !opened.length) containers = containers.slice(0, -1);
+            return done({ isEmptyItem: opened.length > 0 && opened[opened.length - 1] > 0 });
+        }
+        if (indentOf(rest) >= 4 && !continues) return done({ isIndentedCode: isInside });
+        if (indentOf(rest) < 4) {
+            const mark = openFence.exec(rest);
+            if (mark) return done({ fence: mark[1] || mark[2] });
+            if (continues && isInside && underline.test(rest)) return done();
+            if (rule.test(rest)) return done();
+            if (heading.test(rest)) return done({}, { isText: true });
+            for (const [start, end] of raw) {
+                if (start.test(rest)) return done({ html: end && end.test(rest) ? null : { end } });
+            }
+            if (!continues && lonelyTag.test(rest)) return done({ html: { end: null } });
+            if (!continues && definition.test(rest)) return done();
+        }
+        if (continues) containers = outer;
+        return done({
+            isParagraph: true, head: continues ? 0 : columns(rest),
+            isTable: continues && (isTable || (head === columns(rest) && delimiterRow.test(rest)))
+        }, { isText: true, continues });
+    }
+
+    return { read, unwrap: (line, containers) => unwrap(expand(line), containers), isFence: line => openFence.test(line),
+        start: nothing };
+})();
+
+const markdownMath = (() => {
     const hasCJK = /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/;
-    const isTight = source => source !== '' && source === source.trim();
-    // "Spent $$ and then more $$" is not a formula.
-    const isInlineFormula = source => isTight(source) && !source.includes('](') &&
-        (source.includes('\\') || !hasCJK.test(source));
-    // On a line of its own.
-    const isFormulaAlone = source => isTight(source) || source.includes('\\') || !hasCJK.test(source);
-    // Text right after an opening $$ that is closed on a later line. A bare $$
-    // is an opening by itself.
-    const opensFormula = source => source.trim() === '' || source.includes('\\') ||
-        (/[\^_={}+<>]/.test(source) && !hasCJK.test(source));
+    const hasSentence = /[\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]|[a-z]{3,}[,.]? +[a-z]{3,}/i;
+    const hasOperator = /[\^_={}+<>|/*\u00b1\u00d7\u00f7\u2200-\u22ff-]/;
 
-    // Prefixes of lists and quotes.
-    const fenceLine = /^[ \t]*(?:(?:>|[-+*][ \t]|\d+[.)][ \t])[ \t]*)*(`{3,}|~{3,})(.*)$/;
-    // Four spaces make a code block, also inside a list or a quote.
-    const codeLine = /^( {4}| {0,3}\t)|^ {0,3}(?:(?:>|[-+*]|\d+[.)]) ?)*(?:>|[-+*]|\d+[.)])(?: {5}| ?\t)/;
-    const definitionLine = /^ {0,3}\[[^\]]*\]:/;
-    const itemOrHeading = /^ {0,3}(?:[-+*]|\d+[.)]|#{1,6})(?:[ \t]|$)/;
-    const htmlLine = /^ {0,3}</;
-    const quoteLine = /^ {0,3}>/;
+    /// Whether what stands between two $$ is a formula rather than prose.
+    function isFormula(source, isInline) {
+        const formula = source.trim();
+        if (formula === '' || formula.includes('`')) return false;
+        // "Spent $$ and then more $$"
+        if (isInline && (formula !== source || formula.includes(']('))) return false;
+        if (/\\[a-z{}|,;:! \\]/i.test(formula)) return true;
+        if (hasSentence.test(formula)) return false;
+        return !hasCJK.test(formula) || (!isInline && hasOperator.test(formula));
+    }
+
+    /// `extraLines` keeps the lines below where they are. An empty group is
+    /// nothing in a formula, and unlike an empty line does not end a paragraph.
+    function codeSpan(source, isDisplay, isInTable, extraLines = 0) {
+        // A % would hide whatever follows it.
+        let formula = source.replace(/(\\[^])|%/g, (match, escaped) => escaped || '\\%').replace(/\s+/g, ' ').trim();
+        if (isInTable) formula = formula.replace(/\\\|/g, '\\Vert ').replace(/\|/g, '\\|');
+        return `\`KaTeX:${isDisplay ? displayMathMark : ''}${formula}${'\n{}'.repeat(extraLines)}\``;
+    }
 
     // What has to be copied as it is: the address of a link, the name of a
     // reference, a tag, or a bare address. Bounded, so that a long paragraph
@@ -51,156 +178,149 @@ const markdownMath = (() => {
         /(?:https?:\/\/|www\.)\S+/
     ].map(part => part.source).join('|'), 'iy');
 
-    const isFence = line => {
-        const mark = fenceLine.exec(line);
-        return mark && !(mark[1][0] === '`' && mark[2].includes('`')) ? mark : null;
-    };
+    /// The offset of the $$ that ends a formula in [from, to), or -1.
+    function closing(text, from, to) {
+        for (let index = from; index < to; index += 1) {
+            if (text[index] === '\\') index += 1;
+            else if (text.startsWith('$$', index) && index + 2 <= to) return index;
+        }
+        return -1;
+    }
+
+    /// The offset past the next run of exactly `length` backticks, or -1.
+    function closingTicks(text, length, from) {
+        for (let index = text.indexOf('`', from); index >= 0; index = text.indexOf('`', index)) {
+            const start = index;
+            while (text[index] === '`') index += 1;
+            if (index - start === length) return index;
+        }
+        return -1;
+    }
 
     return source => {
         if (!source.includes('$$')) return source;
 
-        const text = source.replace(/\r\n?/g, '\n');
-        let lineFrom = 0;
-        let lineTo = -1;
-        const lineEnd = from => {
-            // Asked for over and over within a line, which may be very long.
-            if (from < lineFrom || from > lineTo) {
-                const end = text.indexOf('\n', from);
-                lineFrom = from;
-                lineTo = end < 0 ? text.length : end;
-            }
-            return lineTo;
-        };
-        /// The offset of the $$ that ends a formula in [from, to), or -1.
-        const closing = (from, to) => {
-            for (let index = from; index < to; index += 1) {
-                if (text[index] === '\\') index += 1;
-                else if (text.startsWith('$$', index) && index + 2 <= to) return index;
-            }
-            return -1;
-        };
-        /// The offset past the next run of exactly `length` backticks, or -1.
-        const closingTicks = (length, from, to) => {
-            for (let index = text.indexOf('`', from); index >= 0 && index < to; index = text.indexOf('`', index)) {
-                const start = index;
-                while (text[index] === '`') index += 1;
-                if (index - start === length) return index;
-            }
-            return -1;
-        };
-        /// Where the paragraph that has a line at `start` ends: code spans and
-        /// links do not reach any further.
-        const paragraphEnd = start => {
-            const isQuote = quoteLine.test(text.slice(start, lineEnd(start)));
-            let next = lineEnd(start) + 1;
-            while (next < text.length) {
-                const line = text.slice(next, lineEnd(next));
-                if (line.trim() === '' || isFence(line) || htmlLine.test(line) || itemOrHeading.test(line) ||
-                    (!isQuote && quoteLine.test(line))) break;
-                next = lineEnd(next) + 1;
-            }
-            return Math.min(next, text.length);
-        };
-        /// The $$ that closes a formula opened on an earlier line, or -1.
-        const closingBelow = (from, allowsBlank) => {
-            for (let start = from; start < text.length; start = lineEnd(start) + 1) {
-                const end = lineEnd(start);
-                const line = text.slice(start, end);
-                if (/^[ \t]*(`{3}|~{3})/.test(line) || (!allowsBlank && line.trim() === '')) return -1;
-                const close = closing(start, end);
-                if (close >= 0) return text.slice(close + 2, end).trim() === '' ? close : -1;
-            }
-            return -1;
-        };
+        const lines = source.replace(/\r\n?/g, '\n').split('\n');
+        const result = [];
 
-        let result = '';
-        /// Converts from the start of a line to the end of its paragraph and
-        /// returns the offset to go on from, again the start of a line.
-        const convertParagraph = start => {
-            const limit = paragraphEnd(start);
-            let index = start;
-            const copy = to => {
-                result += text.slice(index, to);
-                index = to;
+        /// A formula over several lines, opened by the $$ at the start of `first`.
+        function findBlock(index, first, containers) {
+            const body = [first.slice(2)];
+            for (let last = index + 1; last < lines.length; last += 1) {
+                const { rest, depth } = markdownLines.unwrap(lines[last], containers);
+                if (depth < containers.length || markdownLines.isFence(rest) || /^ {0,3}#{1,6} /.test(rest)) return null;
+                // Only a bare $$ is a block that may have empty lines.
+                if (rest.trim() === '' && body[0].trim() !== '') return null;
+                const close = closing(rest, 0, rest.length);
+                if (close < 0) {
+                    body.push(rest);
+                    continue;
+                }
+                body.push(rest.slice(0, close));
+                const formula = body.join('\n');
+                const isBlock = rest.slice(close + 2).trim() === '' && isFormula(formula, false) &&
+                    // $$ in front of a word is a lot of money.
+                    (body[0].trim() === '' || formula.includes('\\') || hasOperator.test(body[0]));
+                return isBlock ? { formula, last } : null;
+            }
+            return null;
+        }
+
+        /// Converts lines [from, to), a paragraph or a heading. Returns the line
+        /// to go on from, which is further down after a formula over several.
+        function convert(from, to, rests, states) {
+            const text = lines.slice(from, to).join('\n');
+            const { isTable } = states[states.length - 1];
+            let output = '';
+            let index = 0;
+            let line = 0;
+            let lineStart = 0;
+            const copy = end => {
+                output += text.slice(index, end);
+                for (let next = text.indexOf('\n', index); next >= 0 && next < end; next = text.indexOf('\n', next + 1)) {
+                    line += 1;
+                    lineStart = next + 1;
+                }
+                index = end;
             };
-            while (index < limit) {
+            while (index < text.length) {
+                // Nothing before this can matter.
+                const next = text.slice(index).search(/[\\`\]<hw$]/i);
+                if (next < 0) break;
+                if (next > 0) copy(index + next);
+
                 const character = text[index];
                 if (character === '\\') {
-                    copy(Math.min(index + 2, limit));
+                    copy(Math.min(index + 2, text.length));
                     continue;
                 }
                 if (character === '`') {
                     let end = index;
                     while (text[end] === '`') end += 1;
-                    const close = closingTicks(end - index, end, limit);
+                    const close = closingTicks(text, end - index, end);
                     copy(close < 0 ? end : close);
                     continue;
                 }
-                if (/[\]<hw]/i.test(character)) {
+                if (character !== '$') {
                     verbatim.lastIndex = index;
-                    if (verbatim.test(text) && verbatim.lastIndex <= limit) {
-                        copy(verbatim.lastIndex);
-                        continue;
-                    }
+                    copy(verbatim.test(text) ? verbatim.lastIndex : index + 1);
+                    continue;
                 }
-                if (!text.startsWith('$$', index)) {
+                if (text[index + 1] !== '$') {
                     copy(index + 1);
                     continue;
                 }
 
-                const end = lineEnd(index);
-                let before = index - 1;
-                while (text[before] === ' ') before -= 1;
-                const isFirst = before < 0 || text[before] === '\n';
-                const close = closing(index + 2, end);
+                const newline = text.indexOf('\n', index);
+                const end = newline < 0 ? text.length : newline;
+                const before = text.slice(lineStart, index);
+                const close = closing(text, index + 2, end);
                 if (close >= 0) {
                     const formula = text.slice(index + 2, close);
-                    const isAlone = isFirst && text.slice(close + 2, end).trim() === '';
-                    const isFormula = isAlone ? isFormulaAlone(formula) : isInlineFormula(formula);
-                    const span = isFormula ? codeSpan(formula, isAlone) : null;
-                    if (span) {
-                        result += span;
+                    const isAlone = /^[ >]*$/.test(before) && text.slice(close + 2, end).trim() === '';
+                    // "$$5-$$10" is a range.
+                    if (isFormula(formula, !isAlone) && (isAlone || !/\d/.test(text[close + 2] || ''))) {
+                        output += codeSpan(formula, isAlone, isTable);
                         index = close + 2;
                         continue;
                     }
-                } else if (isFirst && opensFormula(text.slice(index + 2, end))) {
-                    const last = closingBelow(end + 1, text.slice(index + 2, end).trim() === '');
-                    const formula = last < 0 ? '' : text.slice(index + 2, last);
-                    const span = last < 0 ? null : codeSpan(formula, true);
-                    if (span) {
-                        const next = lineEnd(last);
-                        result += span + '\n'.repeat(formula.split('\n').length - 1) + text.slice(next, next + 1);
-                        return next + 1;
+                } else if (text.slice(index, end).trim() === rests[line].trim()) {
+                    const block = findBlock(from + line, rests[line].trimStart(), states[line].containers);
+                    if (block) {
+                        output += codeSpan(block.formula, true, false, block.last - from - line);
+                        result.push(output);
+                        return { next: block.last + 1, state: { ...states[line], isParagraph: true } };
                     }
                 }
                 copy(index + 2);
             }
-            return index;
-        };
-
-        let fence = null;
-        let isHTML = false;
-        for (let index = 0; index < text.length;) {
-            const end = lineEnd(index);
-            const line = text.slice(index, end);
-            const mark = isFence(line);
-            let isVerbatim = true;
-            if (fence) {
-                if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim()) fence = null;
-            } else if (mark) {
-                fence = mark[1];
-            } else {
-                // Raw HTML runs to the next blank line and is not Markdown inside.
-                isHTML = line.trim() !== '' && (isHTML || htmlLine.test(line));
-                isVerbatim = isHTML || line.trim() === '' || codeLine.test(line) || definitionLine.test(line);
-            }
-            if (isVerbatim) {
-                result += text.slice(index, end + 1);
-                index = end + 1;
-            } else {
-                index = convertParagraph(index);
-            }
+            result.push(output + text.slice(index));
+            return { next: to, state: states[states.length - 1] };
         }
-        return result;
+
+        let state = markdownLines.start;
+        for (let index = 0; index < lines.length;) {
+            const first = markdownLines.read(lines[index], state);
+            if (!first.isText) {
+                result.push(lines[index]);
+                state = first.state;
+                index += 1;
+                continue;
+            }
+            const rests = [first.rest];
+            const states = [first.state];
+            let end = index + 1;
+            while (states[states.length - 1].isParagraph && end < lines.length) {
+                const next = markdownLines.read(lines[end], states[states.length - 1]);
+                if (!next.continues) break;
+                rests.push(next.rest);
+                states.push(next.state);
+                end += 1;
+            }
+            const converted = convert(index, end, rests, states);
+            index = converted.next;
+            state = converted.state;
+        }
+        return result.join('\n');
     };
 })();

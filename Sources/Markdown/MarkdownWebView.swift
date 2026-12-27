@@ -23,7 +23,9 @@ import WebKit
 /// to use it directly. It is public because `Markdown` vends it from
 /// `makeNSView(context:)` and `makeUIView(context:)`.
 public class MarkdownWebView: CustomView, WKNavigationDelegate {
-    @Environment(\.openURL) private var openURL
+    /// Opens a link. Set by ``Markdown``, since only a view can read the
+    /// environment. By default the system decides.
+    var openURL = EnvironmentValues().openURL
     private struct Constants {
         static let mdPreviewDidReady = "mdPreviewDidReady"
         static let mdPreviewDidChanged = "mdPreviewDidChanged"

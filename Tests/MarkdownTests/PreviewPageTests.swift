@@ -140,7 +140,12 @@ final class PreviewPageTests: XCTestCase {
         let result = try await evaluate(view, #"""
         (() => {
             let seed = 7;
-            const random = n => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+            const random = n => {
+                seed = (seed + 0x6D2B79F5) | 0;
+                let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+                t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+                return ((t ^ (t >>> 14)) >>> 0) % n;
+            };
             const blocks = ['# Title', 'Plain text here', 'Text\n===', '- a\n- b', '- a\n\n- b', '  - nested', '1. one\n2. two',
                 '> quote', '> - in quote', '```js\nlet a\n\n# not a title\n```', '```', '~~~', '````\n```\n\ntext\n````',
                 '    indented', '\tcode', '- x\n  ```\n  y\n  ```', '|a|b|\n|-|-|\n|1|2|', '---', '***', '[ref]', '[ref]: https://a.b',
@@ -562,12 +567,18 @@ final class PreviewPageTests: XCTestCase {
             const same = ['`code\n$$x$$\nend`', '>```\n>$$x$$\n>```', '> - ```\n>   $$x$$\n>   ```', '[go](https://e.org/$$id$$)',
                 '[go](a(b)$$id$$ "t")', 'https://e.org/$$id$$', '[a]: https://e.org/$$id$$', 'text <a\nhref="$$x$$">q</a>',
                 '$$ 是价格标记\n今天优惠 50%，只收半价\n结束也用 $$', '$$ is a mark\nand so is $$', '花了 $$，又花了 $$ 钱', '    $$x$$',
-                '>     $$x$$', '`` a $$x$$ ` $$y$$ ``', 'text\n<div>$$x$$</div>', '$$', '$$\n\ntext', '\\$$x$$'];
+                '>     $$x$$', '`` a $$x$$ ` $$y$$ ``', 'text\n<div>$$x$$</div>', '$$', '$$\n\ntext', '\\$$x$$',
+                '$$\n今天很好，花了 100% 的力气。\n\n## 晚上\n\n早点睡 $$', '$$\nDear diary 100% sure, tell nobody\n$$', 'cost $$5-$$10 today',
+                '```\n    ```\n$$x$$\n```', '```\n> ```\n$$x$$\n```', '```\n- ```\n$$x$$\n```', '<pre>\n\n$$x$$\n</pre>',
+                'see `code\n2. $$x$$ end` done', '`a\n$$\nx\n$$\nb`'];
             for (const text of same) if (markdownMath(text) !== text) return JSON.stringify([text, markdownMath(text)]);
             const mark = String.fromCharCode(0xE000);
             const formulas = [['a ` b $$x_1$$', 'a ` b `KaTeX:x_1`'], ['- `a\n  $$x$$`\n- $$y$$', '- `a\n  $$x$$`\n- `KaTeX:y`'],
                 ['$$x$$ and $$y$$', '`KaTeX:x` and `KaTeX:y`'], ['$$面积=长×宽$$', '`KaTeX:' + mark + '面积=长×宽`'],
-                ['$$a = 1 % c\n+ 2$$\nb', '`KaTeX:' + mark + 'a = 1 + 2`\n\nb'], ['$$\na\n\nb\n$$', '`KaTeX:' + mark + 'a  b`\n\n\n\n'],
+                ['$$a = 1 % c\n+ 2$$\nb', '`KaTeX:' + mark + 'a = 1 \\% c + 2\n{}`\nb'],
+                ['$$\na\n\nb\n$$', '`KaTeX:' + mark + 'a b\n{}\n{}\n{}\n{}`'], ['- a\n  $$\n  x\n  $$\n- b', '- a\n  `KaTeX:' + mark + 'x\n{}\n{}`\n- b'],
+                ['> $$\n> x\n> $$\n> y', '> `KaTeX:' + mark + 'x\n{}\n{}`\n> y'], ['text\n\n    ```\n\n$$x$$', 'text\n\n    ```\n\n`KaTeX:' + mark + 'x`'],
+                ['> ```\n> code\n\n$$x$$', '> ```\n> code\n\n`KaTeX:' + mark + 'x`'], ['|a|\n|-|\n|$$|x|$$|', '|a|\n|-|\n|`KaTeX:\\|x\\|`|'],
                 ['<div>\n$$x$$\n</div>\n\n$$x$$', '<div>\n$$x$$\n</div>\n\n`KaTeX:' + mark + 'x`'], ['a <b $$x$$', 'a <b `KaTeX:x`']];
             for (const [text, wanted] of formulas) if (markdownMath(text) !== wanted) return JSON.stringify([text, markdownMath(text)]);
             return 'fine';
@@ -576,7 +587,146 @@ final class PreviewPageTests: XCTestCase {
         XCTAssertEqual(result, "fine")
     }
 
+    /// The parser is the judge of what is code: whatever it shows as code has to
+    /// keep its $$, and whatever it shows as text has to become a formula.
+    func testFormulasAgreeWithTheParser() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            let seed = 11;
+            const random = n => {
+                seed = (seed + 0x6D2B79F5) | 0;
+                let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+                t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+                return ((t ^ (t >>> 14)) >>> 0) % n;
+            };
+            const starts = ['', '', '', '', '> ', '> ', '>', '- ', '- ', '  ', '  ', '    ', '     ', '\t', '1. ', '2. ', '* ', '> - ', '- > ', '   ', '- - ', '>\t', '-\t', '-     '];
+            const ends = ['T', 'T', 'T', 'a T b', '`T`', '`', '``', '```', '```', '~~~', '````', '```js', 'text', '', '', '', '# T', '---', '===', '`` T', '<div>', '</div>',
+                '<pre>', '</pre>', '<!--', '-->', '<b>T</b>', '***', '|T|b|', '|-|-|', '\\T', '\\`T`', '[T](u)', '1986. T', '-', '+ T'];
+            let count = 0;
+            for (let round = 0; round < 4000; round++) {
+                let id = 0;
+                const isPlain = round % 4 !== 0;
+                const pick = () => { let end; do end = ends[random(ends.length)]; while (isPlain && /^<[^b]|-->/.test(end)); return end; };
+                const text = Array.from({ length: 2 + random(9) }, () => starts[random(starts.length)] + pick())
+                    .join('\n').replace(/T/g, () => `$$q${id++}$$`);
+                const element = document.createElement('div');
+                element.append(markdownPage.parse(text));
+                const converted = markdownMath(text);
+                if (converted.split('\n').length !== text.split('\n').length) return JSON.stringify(['lines', text, converted]);
+                for (let k = 0; k < id; k++) {
+                    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+                    let node = walker.nextNode();
+                    while (node && !node.data.includes(`$$q${k}$$`)) node = walker.nextNode();
+                    if (!node) continue;
+                    const isCode = node.parentElement.closest('code') !== null;
+                    const isConverted = !converted.includes(`$$q${k}$$`);
+                    count += 1;
+                    // Raw HTML may hold text that is left alone.
+                    if (isCode ? isConverted : !isConverted && isPlain && !text.includes('\\')) {
+                        return JSON.stringify({ round, k, isCode, text, converted });
+                    }
+                }
+            }
+            return count > 5000 ? 'same' : `only ${count}`;
+        })()
+        """#)
+        XCTAssertEqual(result, "same")
+    }
+
+    /// Removing what could cover the page must not take formulas apart.
+    func testStylesOfFormulasAreKept() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            const formulas = ['\\frac{a}{b}', '\\sqrt[3]{x+\\frac12}', '\\sum_{i=1}^n i', '\\begin{pmatrix}a&b\\\\c&d\\\\e&f\\end{pmatrix}', '\\begin{array}{c|c:c}a&b&c\\\\\\hline d&e&f\\end{array}',
+                '\\overbrace{a+b}^{n}', '\\hat{x}\\vec{y}\\widehat{abc}', '\\left(\\frac{\\frac ab}{c}\\right)', '\\cancel{x}\\boxed{y}', '\\xrightarrow[a]{bcd}', '\\colorbox{red}{x}\\color{blue}y',
+                '\\int_0^\\infty e^{-x}dx', '\\underline{ab}\\overline{cd}', '\\rule{2em}{1em}', '\\begin{cases}a\\\\b\\end{cases}', '\\Huge x \\tiny y', '\\not= \\mathrlap{/}b', '\\tag{1} x', '\\stackrel{a}{b}', '\\phase{x}', '\\angl n'];
+            for (const formula of formulas) {
+                const source = '`KaTeX:' + formula + '`';
+                const kept = document.createElement('div'), all = document.createElement('div');
+                kept.append(markdownPage.parse(source));
+                all.innerHTML = markdown.default(source);
+                const styles = element => Array.from(element.querySelectorAll('.katex [style]'), e => Array.from(e.style, n => n + ':' + e.style.getPropertyValue(n)).join());
+                const [a, b] = [styles(kept), styles(all)];
+                if (!b.length && !/tiny|hat|left|not|tag/.test(formula)) return 'no styles: ' + formula;
+                const index = b.findIndex((style, i) => style !== a[i]);
+                if (index >= 0) return JSON.stringify([formula, b[index], a[index]]);
+            }
+            return 'kept';
+        })()
+        """#)
+        XCTAssertEqual(result, "kept")
+    }
+
     // MARK: - Hostile documents
+
+    func testNothingCanCoverThePage() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, """
+        (() => {
+            const covers = ['position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:9999', 'position:absolute;inset:0', 'display:block;height:9999px;margin-top:-9999px',
+                'transform:scale(99);display:inline-block', 'float:left;width:100%;height:2000px;margin:-1000px'];
+            for (const style of covers) for (const holder of ['', 'katex']) {
+                markdownPage.render('<span class="' + holder + '"><a href="https://example.org" style="' + style + '"><b style="' + style + '"></b></a></span>\\n\\n' + 'text\\n\\n'.repeat(60));
+                for (let y = 100; y < 800; y += 100) if (document.elementFromPoint(200, y)?.closest('a')) return holder + style;
+            }
+            markdownPage.render('<i style="color:red;position:fixed">x</i><script>secret</script><iframe>secret</iframe><textarea>secret</textarea>');
+            return root.querySelector('i').getAttribute('style') + root.textContent.trim();
+        })()
+        """)
+        XCTAssertEqual(result, "color: red;x")
+    }
+
+    /// The host has to be able to look at a link before it is followed.
+    func testLinksAskTheHost() async throws {
+        var opened = [URL]()
+        let action = OpenURLAction { url in
+            opened.append(url)
+            return .handled
+        }
+        let view = try await makeView()
+        view.openURL = action
+        view.setContent("[go](https://example.org/a)")
+        try await wait(view, "root.querySelector('a') !== null")
+        _ = try await evaluate(view, "root.querySelector('a').click()")
+        for _ in 0..<200 where opened.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(opened, [URL(string: "https://example.org/a")])
+    }
+
+    #if os(OSX)
+    func testLinkHandlerComesFromTheEnvironment() async throws {
+        var opened = [URL]()
+        let action = OpenURLAction { url in
+            opened.append(url)
+            return .handled
+        }
+        let host = NSHostingView(rootView: Markdown(content: .constant("text")).environment(\.openURL, action))
+        host.frame = CGRect(x: 0, y: 0, width: 300, height: 300)
+        host.layoutSubtreeIfNeeded()
+        func find(_ view: NSView) -> MarkdownWebView? {
+            (view as? MarkdownWebView) ?? view.subviews.lazy.compactMap(find).first
+        }
+        let view = try XCTUnwrap(find(host))
+        view.openURL(try XCTUnwrap(URL(string: "https://example.org")))
+        for _ in 0..<100 where opened.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(opened.count, 1)
+    }
+    #endif
+
+    func testCopyButtonIgnoresHiddenText() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, """
+        (() => {
+            let copied = '';
+            copyTextToClipboard = text => { copied = text; };
+            markdownPage.render('<pre><div class="copied">copy</div><code>ls</code><annotation style="display:none">hidden</annotation></pre>');
+            root.querySelector('.copied').click();
+            return copied;
+        })()
+        """)
+        XCTAssertEqual(result, "ls")
+    }
 
     /// Controls in a form, and named images, hide properties behind their names.
     func testNamesInADocumentDoNotBreakThePage() async throws {

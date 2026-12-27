@@ -22,6 +22,31 @@ const sanitizeMarkdown = (() => {
     ]);
     const blockedLinks = new Set(['javascript:', 'data:', 'vbscript:', 'file:', 'blob:']);
 
+    // Gone with what they hold, which was never meant to be read.
+    const droppedTags = 'script style iframe object embed noscript noframes noembed template head title textarea select';
+    // A style may change how text looks, but not put it on top of the rest: a
+    // link could cover the whole preview. The second group is what KaTeX builds
+    // formulas with, in units of the text size and never by much.
+    const textStyles = new Set(('color background-color text-align vertical-align font-weight font-style ' +
+        'text-decoration-line text-decoration-style text-decoration-color text-decoration-thickness').split(' '));
+    const formulaStyles = new Set(('height width min-width top bottom left margin-top margin-right margin-bottom margin-left ' +
+        'padding-left padding-right border-top-width border-right-width border-bottom-width border-left-width ' +
+        'border-right-style border-top-style border-bottom-style border-left-style').split(' '));
+    const isSmall = value => /^(?:0|solid|dashed|none|100%|calc\(100% [-+] -?[\d.]+em\)|-?[\d.]+(?:em|px))$/.test(value) &&
+        !(Math.abs(parseFloat(value)) > 100);
+
+    function sanitizeStyle(element) {
+        const { style } = element;
+        const isFormula = element.closest('.katex') !== null;
+        for (const name of Array.from(style)) {
+            const isAllowed = textStyles.has(name) || (isFormula && (
+                (formulaStyles.has(name) && isSmall(style.getPropertyValue(name))) ||
+                (name === 'position' && style.position === 'relative')));
+            if (!isAllowed) style.removeProperty(name);
+        }
+        if (style.length === 0) element.removeAttribute('style');
+    }
+
     const parseURL = value => {
         try { return new URL(value, document.baseURI); } catch (error) { return null; }
     };
@@ -33,6 +58,7 @@ const sanitizeMarkdown = (() => {
         }
         // A named image replaces the property of `document` with the same name.
         if (element.localName !== 'a') element.removeAttribute('name');
+        if (element.hasAttribute('style')) sanitizeStyle(element);
         // The page's own ids must stay unique.
         if (element.id.startsWith('__markdown')) element.removeAttribute('id');
         if (element.hasAttribute('href')) {
@@ -69,12 +95,11 @@ const sanitizeMarkdown = (() => {
         const template = document.createElement('template');
         template.innerHTML = html;
         unwrapForms(template.content);
+        for (const element of template.content.querySelectorAll(droppedTags.replace(/ /g, ','))) element.remove();
 
         for (const element of template.content.querySelectorAll('*')) {
             const tag = element.localName.toLowerCase();
-            if (tag === 'style') {
-                element.remove();
-            } else if (tag === 'video' || tag === 'audio') {
+            if (tag === 'video' || tag === 'audio') {
                 element.replaceWith(blockedMedia(element));
             } else if (!allowedTags.has(tag)) {
                 element.replaceWith(...element.childNodes);

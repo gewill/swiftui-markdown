@@ -138,7 +138,7 @@ const markdownPage = (() => {
         const button = event.target.closest('.copied');
         const block = button && button.closest('pre');
         if (!block) return;
-        const code = block.querySelector('annotation') || block.querySelector('code');
+        const code = block.querySelector('.katex annotation') || block.querySelector('code');
         copyTextToClipboard(code ? code.textContent : '', () => {
             button.classList.add('active');
             setTimeout(() => button.classList.remove('active'), 2000);
