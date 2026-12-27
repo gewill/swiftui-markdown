@@ -40,6 +40,7 @@ public struct Markdown: ViewRepresentable {
     @Binding var content: String
     @Environment(\.colorScheme) var colorScheme
     @Environment(\.markdownStyle) private var environmentStyle: MarkdownStyle
+    @Environment(\.openURL) private var openURL
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.markdownAllowsRemoteImages) private var allowsRemoteImages: Bool
     private var style: MarkdownStyle { environmentStyle.resolved(for: sizeCategory) }
@@ -68,6 +69,7 @@ public struct Markdown: ViewRepresentable {
     }
     private func getWebView(context: Context) -> MarkdownWebView {
         let codeView = MarkdownWebView()
+        codeView.openURL = openURL
         codeView.setAllowsRemoteImages(allowsRemoteImages)
         // A reused page is live already, so the content has to come last.
         codeView.setMarkdownStyle(style)
@@ -84,6 +86,7 @@ public struct Markdown: ViewRepresentable {
             colorScheme == .dark ? webview.setTheme(.dark) : webview.setTheme(.light)
             context.coordinator.set(colorScheme: colorScheme)
         }
+        webview.openURL = openURL
         webview.setAllowsRemoteImages(allowsRemoteImages)
         // The coordinator shares this binding, so comparing against it can miss a
         // change. The view compares with what it last rendered.

@@ -29,6 +29,10 @@ adds on top of that baseline.
   document.
 - Following a link to the preview's own page no longer replaces the document.
 - The renderer's console output is turned off, since it quotes the document.
+- Inline styles in raw HTML are limited to the look of the text. A pasted link
+  could be laid over the whole preview.
+- Links go through the environment's `openURL`, as documented. A handler set by
+  the host was never asked.
 
 ### Added
 
