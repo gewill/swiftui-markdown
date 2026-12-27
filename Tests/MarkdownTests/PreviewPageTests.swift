@@ -696,10 +696,10 @@ final class PreviewPageTests: XCTestCase {
         try await wait(view, "document.documentElement.scrollHeight > \(height) + 1500")
         try await wait(view, place)
 
-        let fonts = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/Markdown/Resources/web.bundle/fonts/KaTeX_Typewriter-Regular.woff2")
+        // On iOS the scroll view has to catch up before the next change.
+        try await Task.sleep(nanoseconds: 500_000_000)
         let wide = try await evaluate(view, "document.documentElement.scrollHeight")
-        view.setMarkdownStyle(MarkdownStyle(fontFamily: "Probe", fontFaces: [MarkdownFontFace(fontFamily: "Probe", source: .fileURL(fonts))]))
+        view.setMarkdownStyle(MarkdownStyle(fontFamily: "Probe", fontFaces: [MarkdownFontFace(fontFamily: "Probe", source: .fileURL(typewriterFont))]))
         try await wait(view, "document.fonts.check('16px Probe') && Math.abs(document.documentElement.scrollHeight - \(wide)) > 200")
         try await Task.sleep(nanoseconds: 300_000_000)
         try await wait(view, place)
@@ -821,6 +821,10 @@ final class PreviewPageTests: XCTestCase {
 
     /// A view in a window. Elsewhere WebKit does not draw, and a page that is not
     /// drawn has no scroll events. The window is transparent and lets clicks pass.
+    /// Any font that is not on the system will do.
+    private let typewriterFont = URL(
+        fileURLWithPath: Bundle.module.path(forResource: "web", ofType: "bundle")! + "/fonts/KaTeX_Typewriter-Regular.woff2")
+
     private func makeVisibleView() async throws -> MarkdownWebView {
         let view = try await makeView()
         #if os(OSX)
