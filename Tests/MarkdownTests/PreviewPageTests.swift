@@ -936,7 +936,10 @@ final class PreviewPageTests: XCTestCase {
         XCTAssertEqual(place, "markdown-preview://preview/index.html1")
         view.setContent("[go](#end)\n\n" + String(repeating: "line\n\n", count: 200) + "<a name=\"end\">end</a>")
         try await wait(view, "root.querySelector('a[name]') !== null")
-        _ = try await evaluate(view, "(scrollTo(0, 0), root.querySelector('a').click())")
+        _ = try await evaluate(view, "scrollTo(0, 0)")
+        // On iOS the scroll view has to catch up before the next scroll.
+        try await Task.sleep(nanoseconds: 300_000_000)
+        _ = try await evaluate(view, "root.querySelector('a').click()")
         try await wait(view, "scrollY > 1000")
         let cleared = try await evaluate(view, "(history.replaceState(null, '', '#private'), markdownPage.clear(), location.href)")
         XCTAssertEqual(cleared, "markdown-preview://preview/index.html")
