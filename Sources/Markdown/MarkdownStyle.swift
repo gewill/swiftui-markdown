@@ -204,8 +204,10 @@ extension MarkdownStyle {
             return self
         }
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(sizeCategory))
-        let size = UIFontMetrics(forTextStyle: .body)
-            .scaledValue(for: CGFloat(fontSize ?? Self.defaultFontSize), compatibleWith: traits)
+        // Not scaledValue, which rounds to pixels and can end up a point larger
+        // than native text on a 2x screen.
+        let font = UIFont.systemFont(ofSize: CGFloat(fontSize ?? Self.defaultFontSize))
+        let size = UIFontMetrics(forTextStyle: .body).scaledFont(for: font, compatibleWith: traits).pointSize
         var style = self
         style.fontSize = Int(size.rounded())
         return style
