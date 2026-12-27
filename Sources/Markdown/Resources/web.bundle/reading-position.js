@@ -3,8 +3,8 @@
 (() => {
     const root = document.getElementById('__markdown_preview__');
     let blocks = [];
-    // Whether the blocks that take up no space have been left out of `blocks`.
-    let isPruned = false;
+    // Whether `blocks` may hold some that take up no space.
+    let mayHide = false;
     let anchor = null;
     let width = window.innerWidth;
     let height = window.innerHeight;
@@ -16,18 +16,17 @@
     // Blocks run down the page in order, so a long document needs a handful of
     // measurements per frame rather than one for every block above the viewport.
     function firstVisibleBlock() {
+        // Inside a closed <details> a block has no position to compare. There can
+        // be thousands, so look at them once, not every frame.
+        if (mayHide) {
+            blocks = blocks.filter(element => element.getBoundingClientRect().height > 0);
+            mayHide = false;
+        }
         let low = 0;
         let high = blocks.length;
         while (low < high) {
             const middle = (low + high) >> 1;
             const rect = blocks[middle].getBoundingClientRect();
-            if (rect.height <= 0 && !isPruned) {
-                // Inside a closed <details> a block has no position to compare.
-                // There can be thousands, so look at them once, not every frame.
-                blocks = blocks.filter(element => element.getBoundingClientRect().height > 0);
-                isPruned = true;
-                return firstVisibleBlock();
-            }
             if (rect.bottom <= 0) low = middle + 1;
             else high = middle;
         }
@@ -39,6 +38,11 @@
         // Prefer the first complete block near the top. Otherwise retain the
         // position within a paragraph/code block taller than the viewport.
         let item = null;
+        // At the top there is nothing to return to.
+        if (window.scrollY <= 0) {
+            anchor = null;
+            return;
+        }
         for (let index = firstVisibleBlock(); index < blocks.length; index += 1) {
             const element = blocks[index];
             const rect = element.getBoundingClientRect();
@@ -116,10 +120,14 @@
         }
     });
 
+    // Raw HTML may hold its text in a <div>, or only other blocks.
+    const hasOwnText = element => element.querySelector('p,pre,li,table,div,dt,dd,h1,h2,h3,h4,h5,h6') === null &&
+        element.textContent.trim() !== '';
+
     function collectBlocks() {
-        isPruned = false;
-        blocks = Array.from(root.querySelectorAll('h1,h2,h3,h4,h5,h6,p,pre,li,table,hr'))
-            .filter(element => !element.parentElement.closest('pre,li,table'));
+        mayHide = root.querySelector('details') !== null;
+        blocks = Array.from(root.querySelectorAll('h1,h2,h3,h4,h5,h6,p,pre,li,table,hr,div,dt,dd'))
+            .filter(element => !element.parentElement.closest('pre,li,table') && (!/^d/i.test(element.localName) || hasOwnText(element)));
     }
 
     // Opening a <details> moves everything below it. The event does not bubble.

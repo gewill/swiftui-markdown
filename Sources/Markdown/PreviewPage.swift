@@ -94,6 +94,9 @@ final class PreviewPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         guard page.isReady, !page.allowsRemoteImages else {
             return
         }
+        #if !os(OSX)
+        page.webView.scrollView.setZoomScale(1, animated: false)
+        #endif
         page.call("clear", []) { error in
             if error == nil, spare == nil {
                 keep(page)

@@ -18,7 +18,9 @@ const sanitizeMarkdown = (() => {
     const blockedAttributes = new Set([
         'srcset', 'srcdoc', 'action', 'formaction', 'background', 'poster', 'ping', 'cite', 'longdesc', 'xlink:href',
         // A new window has nowhere to open.
-        'target'
+        'target',
+        // A preview is for reading, and what is hidden cannot be read.
+        'hidden', 'inert', 'contenteditable', 'accesskey', 'tabindex', 'autofocus', 'draggable', 'popover'
     ]);
     const blockedLinks = new Set(['javascript:', 'data:', 'vbscript:', 'file:', 'blob:']);
 
@@ -27,9 +29,9 @@ const sanitizeMarkdown = (() => {
     // A style may change how text looks, but not put it on top of the rest: a
     // link could cover the whole preview. The second group is what KaTeX builds
     // formulas with, in units of the text size and never by much.
-    const textStyles = new Set(('color background-color text-align vertical-align font-weight font-style ' +
+    const textStyles = new Set(('color background-color text-align font-weight font-style ' +
         'text-decoration-line text-decoration-style text-decoration-color text-decoration-thickness').split(' '));
-    const formulaStyles = new Set(('height width min-width top bottom left margin-top margin-right margin-bottom margin-left ' +
+    const formulaStyles = new Set(('vertical-align height width min-width top bottom left margin-top margin-right margin-bottom margin-left ' +
         'padding-left padding-right border-top-width border-right-width border-bottom-width border-left-width ' +
         'border-right-style border-top-style border-bottom-style border-left-style').split(' '));
     const isSmall = value => /^(?:0|solid|dashed|none|100%|calc\(100% [-+] -?[\d.]+em\)|-?[\d.]+(?:em|px))$/.test(value) &&

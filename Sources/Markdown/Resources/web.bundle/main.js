@@ -7,10 +7,22 @@ const markdownPage = (() => {
     let pieces = [];
     let isPlain = false;
 
+    const buttons = new WeakSet();
     const options = {
         rewrite: node => {
             if (node.type !== 'element') return;
-            if (node.tagName === 'pre') node.children.push(copyElement());
+            // Formulas and copy buttons are made after this. A document cannot
+            // pass anything of its own off as one, nor borrow their styles.
+            const names = node.properties?.className;
+            if (names && !buttons.has(node)) {
+                node.properties.className = [].concat(names).flatMap(name => String(name).split(/\s+/))
+                    .filter(name => !/^(?:katex|copied|markdown-)/i.test(name));
+            }
+            if (node.tagName === 'pre') {
+                const button = copyElement();
+                buttons.add(button);
+                node.children.push(button);
+            }
             const text = node.tagName === 'code' && node.children[0]?.value;
             if (text && text.startsWith(displayMathMark)) {
                 node.properties.className = ['math', 'math-display'];
@@ -131,8 +143,9 @@ const markdownPage = (() => {
         const button = event.target.closest('.copied');
         const block = button && button.closest('pre');
         if (!block) return;
-        const code = block.querySelector('.katex annotation') || block.querySelector('code');
-        copyTextToClipboard(code ? code.textContent : '', () => {
+        const code = block.querySelector('.katex annotation') || block.querySelector('code') || block.cloneNode(true);
+        code.querySelector('.copied')?.remove();
+        copyTextToClipboard(code.textContent, () => {
             button.classList.add('active');
             setTimeout(() => button.classList.remove('active'), 2000);
         });
@@ -146,7 +159,7 @@ const markdownPage = (() => {
         event.preventDefault();
         let id = target.slice(1);
         try { id = decodeURIComponent(id); } catch (error) { /* Not encoded. */ }
-        const element = id && document.getElementById(id);
+        const element = id && (document.getElementById(id) || root.querySelector(`a[name="${CSS.escape(id)}"]`));
         if (element && root.contains(element)) element.scrollIntoView();
     });
     // Only a selection has a menu worth showing. The page's own offers Reload.
