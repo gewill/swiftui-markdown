@@ -33,7 +33,22 @@ import SwiftUI
 /// This is a plain object rather than observed state, because it is used for
 /// every frame of a scroll and none of them should update a view.
 public final class MarkdownScrollProxy {
-    weak var view: MarkdownWebView?
+    private struct Entry {
+        weak var view: MarkdownWebView?
+    }
+    private var entries = [Entry]()
+
+    /// The preview that joined last, of those that are still there.
+    var view: MarkdownWebView? { entries.last { $0.view != nil }?.view }
+
+    func attach(_ view: MarkdownWebView) {
+        detach(view)
+        entries.append(Entry(view: view))
+    }
+
+    func detach(_ view: MarkdownWebView) {
+        entries.removeAll { $0.view == nil || $0.view === view }
+    }
 
     /// Called on the main thread while someone scrolls the preview. Scrolling
     /// caused by ``scroll(toLine:)`` is not reported.
@@ -55,7 +70,8 @@ public final class MarkdownScrollProxy {
 extension View {
     /// Connects Markdown previews in this view hierarchy to a scroll proxy.
     ///
-    /// A proxy serves one preview at a time.
+    /// A proxy serves one preview at a time, the one that appeared last. When that
+    /// is gone, the one before it takes over again.
     public func markdownScrollProxy(_ proxy: MarkdownScrollProxy?) -> some View {
         environment(\.markdownScrollProxy, proxy)
     }

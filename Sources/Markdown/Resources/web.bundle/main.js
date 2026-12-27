@@ -7,6 +7,45 @@ const markdownPage = (() => {
     let pieces = [];
     let isPlain = false;
 
+    // Tags that hide or swallow the text after them until they are closed.
+    const swallowing = 'script|style|iframe|object|noscript|noframes|noembed|template|title|textarea|select|plaintext|xmp|' +
+        'details|audio|video|svg|math|rp';
+    const mayReachOn = new RegExp(`<(?:${swallowing})(?![\\w-])|<[!?]`, 'i');
+
+    /// Someone who writes about a <select> does not mean one. Without its end it
+    /// would take the rest of the document with it, so it is shown as text.
+    /// Works on the parsed document: what stands in code is no tag.
+    function showUnclosedTags() {
+        const tags = new RegExp(`<(/?)(${swallowing})(?![\\w-])`, 'gi');
+        const ends = { '<!--': '-->', '<![C': ']]>', '<?': '?>' };
+        // From the end to the start. Returns the closing tags in `node` that
+        // have nothing to close in there.
+        const visit = node => {
+            const closing = new Map();
+            const count = (name, change) => closing.set(name, (closing.get(name) || 0) + change);
+            for (const child of node.children.slice().reverse()) {
+                if (child.children) visit(child).forEach((number, name) => count(name, number));
+                if (child.type !== 'html') continue;
+                const { value } = child;
+                const unclosed = [];
+                const end = ends[/^\s*(<!--|<!\[C|<\?)/.exec(value)?.[1]];
+                if (end) {
+                    if (!value.includes(end)) unclosed.push(value.indexOf('<'));
+                } else {
+                    for (const { index, 1: slash, 2: tag } of Array.from(value.matchAll(tags)).reverse()) {
+                        const name = tag.toLowerCase();
+                        if (slash) count(name, 1);
+                        else if (closing.get(name) > 0) count(name, -1);
+                        else unclosed.push(index);
+                    }
+                }
+                for (const index of unclosed) child.value = `${child.value.slice(0, index)}&lt;${child.value.slice(index + 1)}`;
+            }
+            return closing;
+        };
+        return tree => { visit(tree); };
+    }
+
     const buttons = new WeakSet();
     const options = {
         rewrite: node => {
@@ -33,7 +72,9 @@ const markdownPage = (() => {
     };
 
     function parse(source) {
-        const content = sanitizeMarkdown(markdown.default(source, options), { allowsRemoteImages });
+        const remarkPlugins = mayReachOn.test(source) ? [showUnclosedTags] : [];
+        const html = markdown.default(source, { ...options, remarkPlugins });
+        const content = sanitizeMarkdown(html, { allowsRemoteImages });
         markdownScrollSync.collect(content);
         return content;
     }
@@ -150,9 +191,9 @@ const markdownPage = (() => {
         const button = event.target.closest('.copied');
         const block = button && button.closest('pre');
         if (!block) return;
-        const code = block.querySelector('.katex annotation') || block.querySelector('code') || block.cloneNode(true);
-        code.querySelector('.copied')?.remove();
-        copyTextToClipboard(code.textContent, () => {
+        // What is seen is what is copied. A formula is copied as it was written.
+        const formula = block.querySelector('.katex annotation');
+        copyTextToClipboard(formula ? formula.textContent : block.innerText, () => {
             button.classList.add('active');
             setTimeout(() => button.classList.remove('active'), 2000);
         });

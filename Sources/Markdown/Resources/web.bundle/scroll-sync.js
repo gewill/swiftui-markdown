@@ -191,6 +191,9 @@ const markdownScrollSync = (() => {
     function connect(number) {
         connection = number;
         requestedLine = null;
+        // Newer systems move the page by themselves when something above grows,
+        // which would look like someone scrolling. reading-position.js does it.
+        document.documentElement.style.overflowAnchor = number ? 'none' : '';
         cancelAnimationFrame(frame);
         // The event of the last scroll may still be on its way.
         expectScroll();

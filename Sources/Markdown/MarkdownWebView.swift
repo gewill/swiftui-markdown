@@ -249,11 +249,9 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
         guard proxy !== scrollProxy else {
             return
         }
-        if scrollProxy?.view === self {
-            scrollProxy?.view = nil
-        }
+        scrollProxy?.detach(self)
         scrollProxy = proxy
-        proxy?.view = self
+        proxy?.attach(self)
         // What the last one asked for no longer counts, nor does the answer to it.
         requestedLine = nil
         isScrolling = false
@@ -272,8 +270,11 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
 
     /// Only one request is on its way at a time, followed by the latest.
     func scroll(toLine line: Double) {
+        guard line.isFinite else {
+            return
+        }
         requestedLine = line
-        guard pageLoaded, !isScrolling, line.isFinite else {
+        guard pageLoaded, !isScrolling else {
             return
         }
         isScrolling = true
@@ -581,12 +582,14 @@ extension MarkdownWebView: WKScriptMessageHandler {
 
         if message.name == Constants.mdPreviewDidScroll || message.name == Constants.mdPreviewDidOpenSource {
             // It may have been sent just before another proxy took over.
-            guard let body = message.body as? [Double], body.count == 2, body[1] == Double(scrollConnection) else {
+            guard let body = message.body as? [Double], body.count == 2, body[1] == Double(scrollConnection),
+                  scrollProxy?.view === self else {
                 return
             }
             if message.name == Constants.mdPreviewDidOpenSource {
                 scrollProxy?.onOpenSource?(body[0])
-            } else {
+            } else if !isScrolling {
+                // While a request is on its way this is from before it.
                 requestedLine = nil
                 scrollProxy?.onScroll?(body[0])
             }

@@ -36,6 +36,11 @@
   clip-path: inset(-0.2em);
 }
 
+/* marked.css lets these draw outside their frame. */
+.markdown-body svg.octicon {
+  overflow: hidden !important;
+}
+
 /* The web view is transparent so the host app's background shows through.
    marked.css 3.x paints its own canvas colour on .markdown-body, which draws
    a box that stops where the content ends. */
