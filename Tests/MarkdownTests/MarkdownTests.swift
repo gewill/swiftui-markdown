@@ -3,11 +3,6 @@ import SwiftUI
 @testable import Markdown
 
 final class MarkdownTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        MarkdownWebView.clearFontCache()
-    }
-
     func testStyleBuildsSystemFontCSS() throws {
         let style = MarkdownStyle(
             fontFamily: "\"Avenir Next\", -apple-system, sans-serif",
@@ -39,7 +34,7 @@ final class MarkdownTests: XCTestCase {
         XCTAssertFalse(css.contains("--markdown-code-font-family:"))
     }
 
-    func testStyleBuildsAppFontFaceDataURL() throws {
+    func testStyleBuildsAppFontFace() throws {
         let fontURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("MarkdownTestFont-\(UUID().uuidString).ttf")
         try Data([0x00, 0x01, 0x02]).write(to: fontURL)
@@ -61,7 +56,9 @@ final class MarkdownTests: XCTestCase {
 
         XCTAssertTrue(css.contains("@font-face"))
         XCTAssertTrue(css.contains("font-family: 'DemoFont';"))
-        XCTAssertTrue(css.contains("src: url('data:font/ttf;base64,AAEC') format('truetype');"))
+        XCTAssertEqual(try servedFont(in: css), Data([0x00, 0x01, 0x02]))
+        XCTAssertTrue(css.contains("format('truetype');"))
+        XCTAssertFalse(css.contains(fontURL.deletingPathExtension().lastPathComponent), "the page has no use for the path")
         XCTAssertTrue(css.contains("font-weight: normal;"))
         XCTAssertTrue(css.contains("font-style: normal;"))
     }
@@ -117,34 +114,27 @@ final class MarkdownTests: XCTestCase {
         XCTAssertFalse(css.contains("data:"))
     }
 
-    func testFontEncodingCache() throws {
-        let fontURL = FileManager.default.temporaryDirectory.appendingPathComponent("CachedFont-\(UUID().uuidString).ttf")
-        try Data([0x0A, 0x0B, 0x0C]).write(to: fontURL)
+    /// The page keeps its faces while the rules stay the same, so the same file
+    /// has to keep its address.
+    func testFontKeepsItsAddress() throws {
+        let fontURL = try makeFontFile("Stable")
         defer { try? FileManager.default.removeItem(at: fontURL) }
+        let style = styleWithFace(fontURL, weight: nil, style: nil)
 
-        let source = MarkdownFontSource.fileURL(fontURL)
-        let style = MarkdownStyle(
-            fontFamily: "'CachedFont', sans-serif",
-            fontFaces: [
-                MarkdownFontFace(
-                    fontFamily: "CachedFont",
-                    source: source,
-                    fontWeight: .normal,
-                    fontStyle: .normal
-                )
-            ]
-        )
+        XCTAssertEqual(MarkdownWebView.css(for: style), MarkdownWebView.css(for: style))
+    }
 
-        // 1. First execution creates cached entry
-        let css1 = MarkdownWebView.css(for: style)
-        XCTAssertTrue(css1.contains("src: url('data:font/ttf;base64,CgsM') format('truetype');"))
+    func testUnreadableFontProducesNoFontFace() throws {
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("Missing-\(UUID().uuidString).ttf")
 
-        // 2. Delete the physical file
-        try FileManager.default.removeItem(at: fontURL)
+        XCTAssertFalse(MarkdownWebView.css(for: styleWithFace(missing, weight: nil, style: nil)).contains("@font-face"))
+    }
 
-        // 3. Second execution should succeed from cache despite the file being missing
-        let css2 = MarkdownWebView.css(for: style)
-        XCTAssertTrue(css2.contains("src: url('data:font/ttf;base64,CgsM') format('truetype');"))
+    private func servedFont(in css: String) throws -> Data? {
+        let start = try XCTUnwrap(css.range(of: "url('")).upperBound
+        let end = try XCTUnwrap(css.range(of: "')", range: start..<css.endIndex)).lowerBound
+        let url = try XCTUnwrap(URL(string: String(css[start..<end])))
+        return PreviewResources.data(for: url)?.data
     }
 
     func testMissingBundleResourceProducesNoFontFace() throws {
@@ -207,7 +197,7 @@ final class MarkdownTests: XCTestCase {
         )
 
         let css = MarkdownWebView.css(for: style)
-        XCTAssertTrue(css.contains("src: url('data:font/ttf;base64,AAEC') format('truetype');"))
+        XCTAssertEqual(try servedFont(in: css), Data([0x00, 0x01, 0x02]))
     }
 
     /// An unresolvable bundle identifier must drop the face rather than quietly
@@ -249,7 +239,7 @@ final class MarkdownTests: XCTestCase {
 
         let variables = MarkdownWebView.rootVariables(for: style)
         XCTAssertEqual(variables.first(where: { $0.name == "--markdown-font-size" })?.value, "20px")
-        XCTAssertFalse(variables.contains { $0.value.contains("data:") })
+        XCTAssertFalse(variables.contains { $0.value.contains("url(") })
     }
 
     /// Stale properties are cleared by name before each update, so a variable that

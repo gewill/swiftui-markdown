@@ -11,15 +11,36 @@
 
     const viewportChanged = () => width !== window.innerWidth || height !== window.innerHeight;
 
+    // Blocks run down the page in order, so a long document needs a handful of
+    // measurements per frame rather than one for every block above the viewport.
+    function firstVisibleBlock() {
+        let low = 0;
+        let high = blocks.length;
+        while (low < high) {
+            const middle = (low + high) >> 1;
+            // Inside a closed <details> a block has no position to compare.
+            let probe = middle;
+            let rect = blocks[probe].getBoundingClientRect();
+            while (rect.height <= 0 && probe + 1 < high) {
+                probe += 1;
+                rect = blocks[probe].getBoundingClientRect();
+            }
+            if (rect.height > 0 && rect.bottom <= 0) low = probe + 1;
+            else high = middle;
+        }
+        return low;
+    }
+
     function capture() {
         if (restoring || viewportChanged() || height <= 0) return;
         // Prefer the first complete block near the top. Otherwise retain the
         // position within a paragraph/code block taller than the viewport.
         let item = null;
-        for (const element of blocks) {
+        for (let index = firstVisibleBlock(); index < blocks.length; index += 1) {
+            const element = blocks[index];
             const rect = element.getBoundingClientRect();
-            if (rect.top >= height) break;
             if (rect.height <= 0 || rect.bottom <= 0) continue;
+            if (rect.top >= height) break;
             if (!item) item = { element, rect };
             if (rect.top >= 0 && rect.top < height / 2) {
                 item = { element, rect };

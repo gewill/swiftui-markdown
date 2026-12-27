@@ -10,9 +10,9 @@ import SwiftUI
 
 /// Where a font file comes from.
 ///
-/// The file is read and embedded into the preview as a data URL, so the web
-/// view never has to reach across bundle boundaries to load it. Only local
-/// files are supported; a remote URL is ignored.
+/// The preview serves the file to its web view, so it can be in any bundle or
+/// directory the app can read. Only local files are supported; a remote URL is
+/// ignored.
 public enum MarkdownFontSource: Hashable {
     /// A file on disk, for example one the app downloaded or generated.
     case fileURL(URL)

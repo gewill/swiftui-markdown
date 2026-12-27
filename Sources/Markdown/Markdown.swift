@@ -40,6 +40,7 @@ public struct Markdown: ViewRepresentable {
     @Binding var content: String
     @Environment(\.colorScheme) var colorScheme
     @Environment(\.markdownStyle) private var style: MarkdownStyle
+    @Environment(\.markdownAllowsRemoteImages) private var allowsRemoteImages: Bool
     var textDidChanged: ((String) -> Void)?
     var theme: ColorScheme?
 
@@ -65,12 +66,14 @@ public struct Markdown: ViewRepresentable {
     }
     private func getWebView(context: Context) -> MarkdownWebView {
         let codeView = MarkdownWebView()
-        codeView.setContent(content)
+        codeView.setAllowsRemoteImages(allowsRemoteImages)
+        // A reused page is live already, so the content has to come last.
         codeView.setMarkdownStyle(style)
         codeView.textDidChanged = { text in
             context.coordinator.set(content: text)
         }
         colorScheme == .dark ? codeView.setTheme(.dark) : codeView.setTheme(.light)
+        codeView.setContent(content)
         return codeView
     }
     
@@ -79,9 +82,10 @@ public struct Markdown: ViewRepresentable {
             colorScheme == .dark ? webview.setTheme(.dark) : webview.setTheme(.light)
             context.coordinator.set(colorScheme: colorScheme)
         }
-        if context.coordinator.content != content {
-            webview.setContent(content)
-        }
+        webview.setAllowsRemoteImages(allowsRemoteImages)
+        // The coordinator shares this binding, so comparing against it can miss a
+        // change. The view compares with what it last rendered.
+        webview.setContent(content)
         if context.coordinator.style != style {
             webview.setMarkdownStyle(style)
             context.coordinator.set(style: style)
@@ -95,6 +99,9 @@ public struct Markdown: ViewRepresentable {
     public func updateNSView(_ webview: MarkdownWebView, context: Context) {
         updateView(webview, context: context)
     }
+    public static func dismantleNSView(_ webview: MarkdownWebView, coordinator: Coordinator) {
+        webview.dismantle()
+    }
     // MARK: iOS
     public func makeUIView(context: Context) -> MarkdownWebView {
         getWebView(context: context)
@@ -103,7 +110,19 @@ public struct Markdown: ViewRepresentable {
     public func updateUIView(_ webview: MarkdownWebView, context: Context) {
         updateView(webview, context: context)
     }
-    
+
+    public static func dismantleUIView(_ webview: MarkdownWebView, coordinator: Coordinator) {
+        webview.dismantle()
+    }
+
+    /// Loads a preview page ahead of time, so the first preview opens as quickly
+    /// as the ones after it.
+    ///
+    /// Call it on the main thread when a preview is likely to follow, such as
+    /// when an editor appears. It does nothing if a page is already waiting.
+    public static func prewarm() {
+        PreviewPage.prewarm()
+    }
 }
 
 extension View {
@@ -120,6 +139,20 @@ extension View {
     /// - Parameter markdownStyle: The style to apply.
     public func markdownStyle(_ markdownStyle: MarkdownStyle) -> some View {
       return environment(\.markdownStyle, markdownStyle)
+    }
+
+    /// Sets whether Markdown previews in this view hierarchy load images from
+    /// the web.
+    ///
+    /// They do not by default: loading an image tells its server when, and from
+    /// which address, the text is being read. A blocked image is replaced by its
+    /// description, linking to the original. Images embedded as `data:` URLs are
+    /// always shown.
+    ///
+    /// Changing this while a preview is on screen reloads it.
+    /// - Parameter isAllowed: Whether `http` and `https` images are loaded.
+    public func markdownAllowsRemoteImages(_ isAllowed: Bool = true) -> some View {
+      return environment(\.markdownAllowsRemoteImages, isAllowed)
     }
 }
 
@@ -166,6 +199,17 @@ extension EnvironmentValues {
 
 private struct MarkdownStyleKey: EnvironmentKey {
   static let defaultValue = MarkdownStyle()
+}
+
+extension EnvironmentValues {
+  var markdownAllowsRemoteImages: Bool {
+    get { self[MarkdownAllowsRemoteImagesKey.self] }
+    set { self[MarkdownAllowsRemoteImagesKey.self] = newValue }
+  }
+}
+
+private struct MarkdownAllowsRemoteImagesKey: EnvironmentKey {
+  static let defaultValue = false
 }
 
 #if DEBUG
