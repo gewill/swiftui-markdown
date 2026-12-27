@@ -42,6 +42,7 @@ public struct Markdown: ViewRepresentable {
     @Environment(\.markdownStyle) private var environmentStyle: MarkdownStyle
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.markdownAllowsRemoteImages) private var allowsRemoteImages: Bool
+    @Environment(\.markdownScrollProxy) private var scrollProxy: MarkdownScrollProxy?
     private var style: MarkdownStyle { environmentStyle.resolved(for: sizeCategory) }
     var textDidChanged: ((String) -> Void)?
     var theme: ColorScheme?
@@ -69,6 +70,7 @@ public struct Markdown: ViewRepresentable {
     private func getWebView(context: Context) -> MarkdownWebView {
         let codeView = MarkdownWebView()
         codeView.setAllowsRemoteImages(allowsRemoteImages)
+        codeView.setScrollProxy(scrollProxy)
         // A reused page is live already, so the content has to come last.
         codeView.setMarkdownStyle(style)
         codeView.textDidChanged = { text in
@@ -85,6 +87,7 @@ public struct Markdown: ViewRepresentable {
             context.coordinator.set(colorScheme: colorScheme)
         }
         webview.setAllowsRemoteImages(allowsRemoteImages)
+        webview.setScrollProxy(scrollProxy)
         // The coordinator shares this binding, so comparing against it can miss a
         // change. The view compares with what it last rendered.
         webview.setContent(content)

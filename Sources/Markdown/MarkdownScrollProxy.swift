@@ -1,0 +1,66 @@
+import SwiftUI
+
+/// Keeps a preview and an editor showing the same text at the same place.
+///
+/// Create one, hand it to the preview with
+/// ``SwiftUICore/View/markdownScrollProxy(_:)``, and connect the editor to both
+/// ends of it:
+///
+/// ```swift
+/// proxy.onScroll = { line in editor.scroll(toLine: line) }
+/// proxy.scroll(toLine: editor.currentLine)
+/// ```
+///
+/// Positions are lines of the source, counted from 0. The fraction is the way
+/// through a line, which matters for a paragraph that wraps many times.
+///
+/// The line that is matched up is the one at the top edge when the text is at its
+/// start, and at the bottom edge when it is at its end, moving evenly in between.
+/// An editor that works out its line the same way meets the preview at both ends:
+///
+/// ```swift
+/// let progress = offset / (contentHeight - viewportHeight)
+/// let line = line(at: progress * contentHeight)
+/// ```
+///
+/// This is a plain object rather than observed state, because it is used for
+/// every frame of a scroll and none of them should update a view.
+public final class MarkdownScrollProxy {
+    weak var view: MarkdownWebView?
+
+    /// Called on the main thread while someone scrolls the preview. Scrolling
+    /// caused by ``scroll(toLine:)`` is not reported.
+    public var onScroll: ((Double) -> Void)?
+
+    /// Called when someone double-clicks or double-taps the preview, with the
+    /// line under the pointer.
+    public var onOpenSource: ((Double) -> Void)?
+
+    public init() {}
+
+    /// Scrolls the preview to a line, and keeps it there while the text changes,
+    /// until someone scrolls the preview.
+    public func scroll(toLine line: Double) {
+        view?.scroll(toLine: line)
+    }
+}
+
+extension View {
+    /// Connects Markdown previews in this view hierarchy to a scroll proxy.
+    ///
+    /// A proxy serves one preview at a time.
+    public func markdownScrollProxy(_ proxy: MarkdownScrollProxy?) -> some View {
+        environment(\.markdownScrollProxy, proxy)
+    }
+}
+
+extension EnvironmentValues {
+    var markdownScrollProxy: MarkdownScrollProxy? {
+        get { self[MarkdownScrollProxyKey.self] }
+        set { self[MarkdownScrollProxyKey.self] = newValue }
+    }
+}
+
+private struct MarkdownScrollProxyKey: EnvironmentKey {
+    static let defaultValue: MarkdownScrollProxy? = nil
+}

@@ -27,6 +27,8 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
     private struct Constants {
         static let mdPreviewDidReady = "mdPreviewDidReady"
         static let mdPreviewDidChanged = "mdPreviewDidChanged"
+        static let mdPreviewDidScroll = "mdPreviewDidScroll"
+        static let mdPreviewDidOpenSource = "mdPreviewDidOpenSource"
     }
     /// Nil once the view has been dismantled and the page handed back.
     private(set) var page: PreviewPage?
@@ -173,6 +175,7 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
             executeSetContent(content)
             pendingContent = nil
         }
+        reportScrolling()
     }
 
     /// The preview never leaves its own page. Links open outside it, and only
@@ -229,6 +232,51 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
         page.load()
     }
 
+    // MARK: Scrolling
+
+    private weak var scrollProxy: MarkdownScrollProxy?
+    private var requestedLine: Double?
+    private var isScrolling = false
+
+    func setScrollProxy(_ proxy: MarkdownScrollProxy?) {
+        guard proxy !== scrollProxy else {
+            return
+        }
+        if scrollProxy?.view === self {
+            scrollProxy?.view = nil
+        }
+        scrollProxy = proxy
+        proxy?.view = self
+        if pageLoaded {
+            reportScrolling()
+        }
+    }
+
+    private func reportScrolling() {
+        callPage("markdownScrollSync.setReporting", scrollProxy == nil ? "false" : "true")
+        if let line = requestedLine {
+            scroll(toLine: line)
+        }
+    }
+
+    /// Only one request is on its way at a time, followed by the latest.
+    func scroll(toLine line: Double) {
+        requestedLine = line
+        guard pageLoaded, !isScrolling, line.isFinite else {
+            return
+        }
+        isScrolling = true
+        callPage("markdownScrollSync.scrollToLine", "\(line)") { [weak self] _ in
+            guard let self = self else {
+                return
+            }
+            self.isScrolling = false
+            if let latest = self.requestedLine, latest != line {
+                self.scroll(toLine: latest)
+            }
+        }
+    }
+
     private func requeueEverything() {
         resetRendering()
         pendingTheme = currentTheme
@@ -243,6 +291,8 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
         }
         self.page = nil
         pageLoaded = false
+        setScrollProxy(nil)
+        requestedLine = nil
         resetRendering()
         currentContent = ""
         pendingContent = nil
@@ -509,6 +559,17 @@ extension MarkdownWebView: WKScriptMessageHandler {
         if message.name == Constants.mdPreviewDidReady {
             page?.isReady = true
             flushPendingUpdates()
+            return
+        }
+
+        if message.name == Constants.mdPreviewDidScroll, let line = message.body as? Double {
+            requestedLine = nil
+            scrollProxy?.onScroll?(line)
+            return
+        }
+
+        if message.name == Constants.mdPreviewDidOpenSource, let line = message.body as? Double {
+            scrollProxy?.onOpenSource?(line)
             return
         }
 

@@ -32,6 +32,9 @@ adds on top of that baseline.
 
 - `markdownAllowsRemoteImages(_:)`.
 - `Markdown.prewarm()`, which loads a page ahead of the first preview.
+- `MarkdownScrollProxy` and `markdownScrollProxy(_:)`, which keep a preview and
+  an editor at the same source line while either is scrolled, and report the
+  line that is double-clicked.
 - Formulas between `$$`, in a line of text or on their own. Code is left alone,
   and so is prose that merely mentions `$$`.
 - `MarkdownStyle.scalesWithTextSize`, which makes the text follow the reader's

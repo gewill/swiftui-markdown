@@ -29,8 +29,9 @@ final class PreviewPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         // The controller keeps its handlers alive, and the web view keeps the
         // controller. Handing it self would keep all three forever.
         let handler = WeakScriptMessageHandler(target: self)
-        controller.add(handler, name: "mdPreviewDidReady")
-        controller.add(handler, name: "mdPreviewDidChanged")
+        for name in ["mdPreviewDidReady", "mdPreviewDidChanged", "mdPreviewDidScroll", "mdPreviewDidOpenSource"] {
+            controller.add(handler, name: name)
+        }
 
         #if DEBUG
         if #available(iOS 16.4, macOS 13.3, *) {
@@ -54,7 +55,7 @@ final class PreviewPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
     }
 
     func call(_ function: String, _ arguments: [String], completion: @escaping (Error?) -> Void) {
-        let script = "markdownPage.\(function)(\(arguments.joined(separator: ","))); null"
+        let script = "\(function.contains(".") ? "" : "markdownPage.")\(function)(\(arguments.joined(separator: ","))); null"
         webView.evaluateJavaScript(script) { _, error in completion(error) }
     }
 

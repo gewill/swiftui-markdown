@@ -9,6 +9,7 @@ const markdownPage = (() => {
     const options = {
         rewrite: node => {
             if (node.type !== 'element') return;
+            markdownScrollSync.annotate(node);
             if (node.tagName === 'pre') node.children.push(copyElement());
             const text = node.tagName === 'code' && node.children[0]?.value;
             if (text && text.startsWith(displayMathMark)) {
@@ -19,7 +20,9 @@ const markdownPage = (() => {
     };
 
     function parse(source) {
-        return sanitizeMarkdown(markdown.default(source, options), { allowsRemoteImages });
+        const content = sanitizeMarkdown(markdown.default(source, options), { allowsRemoteImages });
+        markdownScrollSync.collect(content);
+        return content;
     }
 
     function render(source, pieceSize) {
@@ -46,6 +49,7 @@ const markdownPage = (() => {
             next = node;
         }
         pieces = [...pieces.slice(0, head), ...added, ...kept];
+        markdownScrollSync.didRender(pieces);
     }
 
     /// Keeps the nodes at either end that render the same as before, so a loaded
@@ -55,6 +59,7 @@ const markdownPage = (() => {
         const slots = added.flatMap(piece => piece.nodes.map((_, index) => ({ piece, index })));
         const reuse = (node, { piece, index }) => {
             if (!node.isEqualNode(piece.nodes[index])) return false;
+            markdownScrollSync.transfer(piece.nodes[index], node);
             piece.nodes[index] = node;
             return true;
         };
@@ -69,6 +74,7 @@ const markdownPage = (() => {
     function clear() {
         pieces = [];
         root.replaceChildren();
+        markdownScrollSync.reset();
         getSelection().removeAllRanges();
         scrollTo(0, 0);
     }

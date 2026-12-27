@@ -89,6 +89,23 @@ Markdown(content: $mdStr)
 The preview page is reused from one preview to the next. Call
 `Markdown.prewarm()` when an editor appears to have it ready for the first one.
 
+### Scrolling along with an editor
+
+`MarkdownScrollProxy` keeps a preview next to an editor at the same place, in
+both directions. Positions are source lines, so the editor only has to turn its
+scroll offset into a line and back.
+
+```swift
+let proxy = MarkdownScrollProxy()
+
+Markdown(content: $mdStr)
+  .markdownScrollProxy(proxy)
+
+proxy.onScroll = { line in /* scroll the editor */ }
+proxy.onOpenSource = { line in /* double-click: move the cursor there */ }
+proxy.scroll(toLine: 12.5)
+```
+
 ### `.markdownStyle()`
 
 Setting markdown related styles.

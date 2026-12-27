@@ -316,6 +316,89 @@ final class PreviewPageTests: XCTestCase {
         XCTAssertEqual(applied, "10px,10px,,dark", "what a style leaves out is cleared")
     }
 
+    // MARK: - Scrolling with an editor
+
+    /// Every labelled block has to be found at the line it is written on, however
+    /// the pieces above it have been cut, moved and kept.
+    func testLinesStayRightThroughEdits() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            let seed = 5;
+            const random = n => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+            let label = 0;
+            const block = () => { const id = 'id' + (label += 1) + '.'; return [
+                `# ${id}`, `${id} text\nmore`, `- ${id}\n- b`, `1. x\n   - ${id}`, `> ${id}`, '```\ncode\n\ncode\n```\n\n' + id,
+                `$$\na\n\nb\n$$\n\n${id}`, `|a|\n|-|\n|${id}|`, `<b>raw</b>\n\n${id}`, `${id} note[^n]\n\n[^n]: n`, `---\n\n${id}`
+            ][random(random(8) ? 8 : 11)]; };
+            let parts = Array.from({ length: 30 }, block);
+            for (let edit = 0; edit < 300; edit++) {
+                const text = parts.join('\n\n');
+                markdownPage.render(text, 1 + random(200));
+                const height = document.documentElement.scrollHeight;
+                for (const element of root.querySelectorAll('h1,p,li,tr')) {
+                    if (element.closest('.footnotes') || element.querySelector('p,li')) continue;
+                    const id = /id\d+\./.exec(element.textContent)?.[0];
+                    if (!id) continue;
+                    const line = text.slice(0, text.indexOf(id)).split('\n').length - 1;
+                    const top = element.getBoundingClientRect().top + scrollY;
+                    const found = markdownScrollSync.offsetForLine(line);
+                    if (Math.abs(found - top) > 12) return JSON.stringify({ edit, id, line, top, found, html: element.outerHTML });
+                }
+                for (let k = 0; k < 5; k++) {
+                    const offset = random(height), back = markdownScrollSync.offsetForLine(markdownScrollSync.lineForOffset(offset));
+                    if (Math.abs(back - offset) > 40) return JSON.stringify({ edit, offset, back });
+                }
+                const at = random(parts.length);
+                random(2) ? parts.splice(at, 1 + random(2)) : parts.splice(at, 0, block(), block());
+                if (parts.length < 10) parts.push(block(), block(), block());
+            }
+            return 'same';
+        })()
+        """#)
+        XCTAssertEqual(result, "same")
+    }
+
+    func testBothEndsMeet() async throws {
+        let view = try await makeView()
+        let lines = (0..<400).map { $0 % 2 == 0 ? "Paragraph \($0)" : "" }
+        view.setContent(lines.joined(separator: "\n"))
+        view.scroll(toLine: 400)
+        try await wait(view, "document.documentElement.scrollHeight - innerHeight - scrollY <= 1")
+        view.scroll(toLine: 0)
+        try await wait(view, "scrollY === 0")
+        view.scroll(toLine: 200)
+        try await wait(view, "Math.abs(markdownScrollSync.currentLine() - 200) < 1")
+    }
+
+    func testOnlyScrollingByHandIsReported() async throws {
+        let view = try await makeView()
+        let proxy = MarkdownScrollProxy()
+        var reported = [Double]()
+        proxy.onScroll = { reported.append($0) }
+        view.setScrollProxy(proxy)
+        view.setContent((0..<300).map { "Paragraph \($0)\n" }.joined(separator: "\n"))
+        proxy.scroll(toLine: 300)
+        try await wait(view, "scrollY > 100")
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(reported, [], "the editor would be pushed back")
+
+        // Typing above keeps the preview with the editor.
+        view.setContent(String(repeating: "New\n\n", count: 50) + (0..<300).map { "Paragraph \($0)\n" }.joined(separator: "\n"))
+        try await wait(view, "root.textContent.includes('New') && Math.abs(markdownScrollSync.currentLine() - 300) < 1")
+    }
+
+    func testReusedPageForgetsTheEditor() async throws {
+        let view = try await makeView()
+        let proxy = MarkdownScrollProxy()
+        view.setScrollProxy(proxy)
+        XCTAssertTrue(proxy.view === view)
+        view.setContent("text")
+        view.dismantle()
+        XCTAssertNil(proxy.view)
+        proxy.scroll(toLine: 3)
+    }
+
     // MARK: - Reuse
 
     func testPageIsReusedWithoutTheDocument() async throws {
