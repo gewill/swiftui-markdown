@@ -819,12 +819,12 @@ final class PreviewPageTests: XCTestCase {
         return view
     }
 
-    /// A view in a window. Elsewhere WebKit does not draw, and a page that is not
-    /// drawn has no scroll events. The window is transparent and lets clicks pass.
     /// Any font that is not on the system will do.
     private let typewriterFont = URL(
         fileURLWithPath: Bundle.module.path(forResource: "web", ofType: "bundle")! + "/fonts/KaTeX_Typewriter-Regular.woff2")
 
+    /// A view in a window. Elsewhere WebKit does not draw, and a page that is not
+    /// drawn has no scroll events. The window is transparent and lets clicks pass.
     private func makeVisibleView() async throws -> MarkdownWebView {
         let view = try await makeView()
         #if os(OSX)
