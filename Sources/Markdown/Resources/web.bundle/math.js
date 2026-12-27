@@ -30,7 +30,7 @@ const markdownLines = (() => {
             'html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|' +
             'summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ >]|/>|$)', 'i'), null]
     ];
-    const lonelyTag = /^ {0,3}<\/?[a-z][^<>]*> *$/i;
+    const lonelyTag = /^ {0,3}<\/?[a-z](?:[^<>"']|"[^"]*"|'[^']*')*> *$/i;
 
     // The line below the head of a table.
     const delimiterRow = /^ {0,3}(?=.*\|)\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$/;
@@ -151,7 +151,8 @@ const markdownMath = (() => {
     /// Whether what stands between two $$ is a formula rather than prose.
     function isFormula(source, isInline) {
         const formula = source.trim();
-        if (formula === '' || formula.includes('`')) return false;
+        // A formula has a letter or a digit, and is more than an amount.
+        if (!/[\p{L}\p{N}\\]/u.test(formula) || /^[\d.,% ]+$/.test(formula) || formula.includes('`')) return false;
         // "Spent $$ and then more $$"
         if (isInline && (formula !== source || formula.includes(']('))) return false;
         if (/\\[a-z{}|,;:! \\]/i.test(formula)) return true;
@@ -163,10 +164,11 @@ const markdownMath = (() => {
 
     /// `extraLines` keeps the lines below where they are. An empty group is
     /// nothing in a formula, and unlike an empty line does not end a paragraph.
-    function codeSpan(source, isDisplay, extraLines = 0) {
+    /// `ticks` are the backticks around it.
+    function codeSpan(source, isDisplay, ticks, extraLines = 0) {
         // A % would hide whatever follows it.
         const formula = source.replace(/(\\[^])|%/g, (match, escaped) => escaped || '\\%').replace(/\s+/g, ' ').trim();
-        return `\`KaTeX:${isDisplay ? displayMathMark : ''}${formula}${'\n{}'.repeat(extraLines)}\``;
+        return `${ticks}KaTeX:${isDisplay ? displayMathMark : ''}${formula}${'\n{}'.repeat(extraLines)}${ticks}`;
     }
 
     // What has to be copied as it is, starting at a [, ], < or !: the address of
@@ -220,16 +222,43 @@ const markdownMath = (() => {
     }
 
     const labelOf = label => label.replace(/\s+/g, ' ').trim().toLowerCase();
-    const tag = /<(?:[a-z][^\s/>]*(?:[^>"']|"[^"]{0,4000}"|'[^']{0,4000}'){0,4000}|\/[a-z][^>]{0,200}|!--[^]{0,4000}?--|[!?][^>]{0,4000}|[^\s<>]{1,4000})>/iy;
+    /// The offset past the tag, comment or address in angle brackets at `start`.
+    function tagEnd(text, start) {
+        const limit = Math.min(text.length, start + reach);
+        const past = (end, from) => {
+            const index = text.slice(from, limit).indexOf(end);
+            return index < 0 ? -1 : from + index + end.length;
+        };
+        if (text.startsWith('<!--', start)) return past('-->', start + 4);
+        if (/[!?]/.test(text[start + 1] || '')) return past('>', start + 2);
+        if (!/[a-z/]/i.test(text[start + 1] || '')) return -1;
+        let quote = '';
+        let hasSpace = false;
+        for (let index = start + 1; index < limit; index += 1) {
+            const character = text[index];
+            if (quote) {
+                if (character === quote) quote = '';
+            } else if (character === '>') {
+                return index + 1;
+            } else if (character === '<') {
+                return -1;
+            } else if (/\s/.test(character)) {
+                hasSpace = true;
+            } else if (hasSpace && /["']/.test(character)) {
+                quote = character;
+            }
+        }
+        return -1;
+    }
+
     const codeTag = /<(code|pre|kbd|samp|tt|script|style|textarea)(?=[\s>])/iy;
 
     /// `labels` are the references the document defines, if they contain $$.
     function verbatimEnd(text, index, labels) {
         const character = text[index];
         if (character === '<') {
-            tag.lastIndex = index;
-            if (!tag.test(text)) return -1;
-            const end = tag.lastIndex;
+            const end = tagEnd(text, index);
+            if (end < 0) return -1;
             codeTag.lastIndex = index;
             const name = codeTag.exec(text);
             if (!name) return end;
@@ -316,24 +345,29 @@ const markdownMath = (() => {
             return null;
         }
 
-        /// Converts lines [from, to), a paragraph or a heading. Returns the line
-        /// to go on from, which is further down after a formula over several.
-        function convert(from, to, rests, states) {
-            const text = lines.slice(from, to).join('\n');
-            const { isTable } = states[states.length - 1];
+        /// Converts the formulas in `text`, which is parsed on its own: a
+        /// paragraph, a heading or a cell. `findBlockAt` looks for a formula that
+        /// goes on below the line of an offset. Returns the text and, if such a
+        /// formula ends below it, how far.
+        function convertText(text, isCell, findBlockAt) {
             let output = '';
             let index = 0;
-            let line = 0;
-            let lineStart = 0;
+            // Runs of backticks that nothing closes. They would close a formula.
+            const strayTicks = new Set();
+            const ticks = () => {
+                let length = 1;
+                while (strayTicks.has(length)) length += 1;
+                return '`'.repeat(length);
+            };
             const copy = end => {
                 output += text.slice(index, end);
-                for (let next = text.indexOf('\n', index); next >= 0 && next < end; next = text.indexOf('\n', next + 1)) {
-                    line += 1;
-                    lineStart = next + 1;
-                }
                 index = end;
             };
             const special = /[\\`[\]<!]|\$\$/g;
+            const hasAddress = /:\/\/|www\./i.test(text);
+            // The line that `index` is in. It may be very long.
+            let lineStart = 0;
+            let end = -1;
             while (true) {
                 // Nothing before this can matter.
                 special.lastIndex = index;
@@ -350,6 +384,7 @@ const markdownMath = (() => {
                     let end = index;
                     while (text[end] === '`') end += 1;
                     const close = closingTicks(text, end - index, end);
+                    if (close < 0) strayTicks.add(end - index);
                     copy(close < 0 ? end : close);
                     continue;
                 }
@@ -358,51 +393,81 @@ const markdownMath = (() => {
                     copy(end < 0 ? index + 1 : end);
                     continue;
                 }
-                if (isInAddress(text, index)) {
+                if (hasAddress && isInAddress(text, index)) {
                     let end = index;
                     while (end < text.length && !/[\s<]/.test(text[end])) end += 1;
                     copy(end);
                     continue;
                 }
+                if (text[index + 2] === '$') {
+                    // $$$ is a price, or a drawing.
+                    let end = index;
+                    while (text[end] === '$') end += 1;
+                    copy(end);
+                    continue;
+                }
 
-                const newline = text.indexOf('\n', index);
-                const end = newline < 0 ? text.length : newline;
-                const before = text.slice(lineStart, index);
+                if (index > end) {
+                    const newline = text.indexOf('\n', index);
+                    end = newline < 0 ? text.length : newline;
+                    lineStart = text.lastIndexOf('\n', index - 1) + 1;
+                }
                 const close = closing(text, index + 2, end);
                 if (close >= 0) {
                     const formula = text.slice(index + 2, close);
-                    const isAlone = /^[ >]*$/.test(before) && text.slice(close + 2, end).trim() === '';
-                    const after = text[close + 2] || '';
-                    // "$$5-$$10" is a range. Next to another code span the
-                    // backticks of both would run together. And a | ends a cell.
-                    if (isFormula(formula, !isAlone) && (isAlone || !/[\d`]/.test(after)) && !output.endsWith('`') &&
-                        !(isTable && /(?:^|[^\\])\|/.test(formula))) {
-                        output += codeSpan(formula, isAlone);
+                    const isAlone = !isCell && index - lineStart < 200 && /^[ >]*$/.test(text.slice(lineStart, index)) &&
+                        text.slice(close + 2, end).trim() === '';
+                    // Within a word, or in "$$5-$$10", it is not a formula. Next to
+                    // another code span the backticks of both would run together.
+                    if (isFormula(formula, !isAlone) && !/[\w`$]/.test(text[close + 2] || '') &&
+                        !/[\w$]/.test(text[index - 1] || '') && !output.endsWith('`')) {
+                        output += codeSpan(formula, isAlone, ticks());
                         index = close + 2;
                         continue;
                     }
-                } else if (text.slice(index, end).trim() === rests[line].trim()) {
-                    const block = findBlock(from + line, rests[line].trimStart(), states[line].containers);
+                } else {
+                    const block = !isCell && findBlockAt(index, end);
                     if (block) {
-                        output += codeSpan(block.formula, true, block.last - from - line);
-                        if (block.last + 1 >= to) {
-                            result.push(output);
-                            return { next: block.last + 1, state: { ...states[line], isParagraph: true } };
-                        }
-                        // The paragraph goes on below the formula.
-                        while (from + line <= block.last) {
+                        output += codeSpan(block.formula, true, ticks(), block.lines);
+                        // Go on below the formula, if the text does.
+                        for (let line = 0; line <= block.lines; line += 1) {
                             index = text.indexOf('\n', index) + 1;
-                            line += 1;
+                            if (index === 0) return { output, linesBelow: block.lines - line };
                         }
-                        lineStart = index;
                         output += '\n';
                         continue;
                     }
                 }
                 copy(index + 2);
             }
-            result.push(output + text.slice(index));
-            return { next: to, state: states[states.length - 1] };
+            return { output: output + text.slice(index), linesBelow: 0 };
+        }
+
+        /// Converts lines [from, to), a paragraph or a heading. Returns the line
+        /// to go on from, which is further down after a formula over several.
+        function convert(from, to, rests, states) {
+            const last = states[states.length - 1];
+            if (last.isTable) {
+                // The parser takes a table apart before it looks at the text.
+                for (const row of lines.slice(from, to)) {
+                    result.push(row.replace(/(?:\\[^]|[^\\|])+/g, cell => cell.includes('$$') ? convertText(cell, true).output : cell));
+                }
+                return { next: to, state: last };
+            }
+            const text = lines.slice(from, to).join('\n');
+            let line = 0;
+            let counted = 0;
+            const { output, linesBelow } = convertText(text, false, (index, end) => {
+                for (let next = text.indexOf('\n', counted); next >= 0 && next < index; next = text.indexOf('\n', counted)) {
+                    line += 1;
+                    counted = next + 1;
+                }
+                if (text.slice(index, end).trim() !== rests[line].trim()) return null;
+                const block = findBlock(from + line, rests[line].trimStart(), states[line].containers);
+                return block && { formula: block.formula, lines: block.last - from - line };
+            });
+            result.push(output);
+            return linesBelow > 0 ? { next: to + linesBelow, state: { ...last, isParagraph: true } } : { next: to, state: last };
         }
 
         let state = markdownLines.start;

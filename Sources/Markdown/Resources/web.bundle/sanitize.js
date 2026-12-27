@@ -17,6 +17,8 @@ const sanitizeMarkdown = (() => {
     // Attributes that carry a URL and are not checked below.
     const blockedAttributes = new Set([
         'srcset', 'srcdoc', 'action', 'formaction', 'background', 'poster', 'ping', 'cite', 'longdesc', 'xlink:href',
+        // A picture drawn in the text stays within its frame.
+        'overflow',
         // A new window has nowhere to open.
         'target',
         // A preview is for reading, and what is hidden cannot be read.

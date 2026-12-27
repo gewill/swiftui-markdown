@@ -29,6 +29,13 @@
   user-select: none;
 }
 
+/* A formula can draw outside its box, and a link around it would reach just as
+   far. Clipping it does not move it. */
+.markdown-body a .katex {
+  display: inline-block;
+  clip-path: inset(-0.2em);
+}
+
 /* The web view is transparent so the host app's background shows through.
    marked.css 3.x paints its own canvas colour on .markdown-body, which draws
    a box that stops where the content ends. */
