@@ -32,6 +32,11 @@ adds on top of that baseline.
 
 - `markdownAllowsRemoteImages(_:)`.
 - `Markdown.prewarm()`, which loads a page ahead of the first preview.
+- Formulas between `$$`, in a line of text or on their own. Code is left alone,
+  and so is prose that merely mentions `$$`.
+- `MarkdownStyle.scalesWithTextSize`, which makes the text follow the reader's
+  text size setting. Off by default.
+- Text in the preview can be selected and copied. Only code could be before.
 
 ### Changed
 
@@ -39,8 +44,8 @@ adds on top of that baseline.
   drops it on a memory warning. Reopening a 1,000-character preview went from
   about 580 ms to 20 ms (iPhone 17 simulator, iOS 27.3, 14 MB font).
 - Fonts are served to the web view as files instead of being base64-encoded into
-  a script. With the same font the longest main thread stall went from about
-  135 ms on every opening to 54 ms on the first and a single frame after that.
+  a script. With the same font every opening used to stall the main thread for
+  about 135 ms. Now only the first one can, and the rest take a single frame.
 - An edit renders and replaces only the part of the document around it. Changing
   one word in 100,000 characters went from about 260 ms to 17 ms. Documents with
   raw HTML, footnotes, link definitions or nested fences are still rendered
@@ -50,12 +55,16 @@ adds on top of that baseline.
 - The reading position is found by binary search instead of measuring every
   block above the viewport on each frame.
 
+- KaTeX fonts ship as woff2 only, which every supported system reads. The
+  package's resources went from 2.4 MB to 1.6 MB.
+
 ### Fixed
 
 - Text that ends in a backslash, or contains `` \` ``, renders. The preview used
   to keep showing the previous text.
 - Closed previews are released. Every one of them used to stay in memory.
-- The passage being read stays in place when the preview is resized.
+- The passage being read stays in place when the preview is resized, or when its
+  font changes.
 
 - The example's KaTeX page shows the syntax of a formula block and renders
   `\hat{\theta}`. The syntax block printed stray backslashes, which are not

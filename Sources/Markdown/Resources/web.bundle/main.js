@@ -8,18 +8,29 @@ const markdownPage = (() => {
 
     const options = {
         rewrite: node => {
-            if (node.type === 'element' && node.tagName === 'pre') node.children.push(copyElement());
+            if (node.type !== 'element') return;
+            if (node.tagName === 'pre') node.children.push(copyElement());
+            const text = node.tagName === 'code' && node.children[0]?.value;
+            if (text && text.startsWith(displayMathMark)) {
+                node.properties.className = ['math', 'math-display'];
+                node.children[0].value = text.slice(1);
+            }
         }
     };
 
-    function render(text, pieceSize) {
+    function parse(source) {
+        return sanitizeMarkdown(markdown.default(source, options), { allowsRemoteImages });
+    }
+
+    function render(source, pieceSize) {
+        const text = markdownMath(source);
         const { head, tail, middle } = markdownPieces(pieces.map(piece => piece.source), text, pieceSize);
         const replaced = pieces.slice(head, pieces.length - tail);
         const kept = pieces.slice(pieces.length - tail);
         const following = kept.flatMap(piece => piece.nodes)[0] || null;
 
         const added = middle.map(source => {
-            const content = sanitizeMarkdown(markdown.default(source, options), { allowsRemoteImages });
+            const content = parse(source);
             content.append('\n');
             return { source, nodes: Array.from(content.childNodes) };
         });
@@ -72,10 +83,12 @@ const markdownPage = (() => {
     function setStyle(padding, variables) {
         root.style.padding = '';
         Object.assign(root.style, padding);
-        for (const [name, value] of Object.entries(variables)) {
-            if (value === null) document.documentElement.style.removeProperty(name);
-            else document.documentElement.style.setProperty(name, value);
-        }
+        keepReadingPosition(() => {
+            for (const [name, value] of Object.entries(variables)) {
+                if (value === null) document.documentElement.style.removeProperty(name);
+                else document.documentElement.style.setProperty(name, value);
+            }
+        });
     }
 
     function setFontFaces(css) {
@@ -100,9 +113,12 @@ const markdownPage = (() => {
             setTimeout(() => button.classList.remove('active'), 2000);
         });
     });
-    document.addEventListener('contextmenu', event => event.preventDefault());
+    // Only a selection has a menu worth showing. The page's own offers Reload.
+    document.addEventListener('contextmenu', event => {
+        if (getSelection().isCollapsed) event.preventDefault();
+    });
 
-    return { render, clear, setTheme, setStyle, setFontFaces };
+    return { render, parse, clear, setTheme, setStyle, setFontFaces };
 })();
 
 // Once every script has run, or the first render could come before the ones

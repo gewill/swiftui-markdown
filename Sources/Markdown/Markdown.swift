@@ -39,8 +39,10 @@ public struct Markdown: ViewRepresentable {
     
     @Binding var content: String
     @Environment(\.colorScheme) var colorScheme
-    @Environment(\.markdownStyle) private var style: MarkdownStyle
+    @Environment(\.markdownStyle) private var environmentStyle: MarkdownStyle
+    @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.markdownAllowsRemoteImages) private var allowsRemoteImages: Bool
+    private var style: MarkdownStyle { environmentStyle.resolved(for: sizeCategory) }
     var textDidChanged: ((String) -> Void)?
     var theme: ColorScheme?
 

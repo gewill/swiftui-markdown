@@ -18,17 +18,31 @@ struct KaTeXGroup: View {
         ```markdown
         `KaTeX:a''`
         ```
-        
+
         ````markdown
         ```KaTeX
         c = \\pm\\sqrt{a^2 + b^2}
         ```
         ````
-        
+
+        ```markdown
+        Inline $$a_1 + b_1$$, or on its own:
+
+        $$
+        c = \\pm\\sqrt{a^2 + b^2}
+        $$
+        ```
+
         ## Example
-        
+
+        Inline $$a_1 + b_1$$, or on its own:
+
+        $$
+        c = \\pm\\sqrt{a^2 + b^2}
+        $$
+
         `KaTeX:a'` `KaTeX:a''`  `KaTeX:\\widetilde{ac}`
-        
+
         `KaTeX:( \\big( \\Big( \\bigg( \\Bigg(`
 
         ```katex

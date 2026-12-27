@@ -139,6 +139,14 @@ public struct MarkdownStyle: Hashable {
     public var fontFamily: String?
     /// The body font size, in points.
     public var fontSize: Int?
+    /// Whether the text grows and shrinks with the reader's text size setting.
+    ///
+    /// ``fontSize`` is then the size at the system's default setting, and scales
+    /// the way body text does. The preview takes the setting from the
+    /// environment, so a limit such as `.dynamicTypeSize(...DynamicTypeSize.xxxLarge)`
+    /// applies to it as well. It has no effect on macOS, which has no such
+    /// setting.
+    public var scalesWithTextSize: Bool = false
     /// The body line height, as a multiple of the font size.
     public var lineHeight: Double?
     /// The font stack for code, in CSS `font-family` syntax.
@@ -162,6 +170,7 @@ public struct MarkdownStyle: Hashable {
         paddingRight: Int? = nil,
         fontFamily: String? = nil,
         fontSize: Int? = nil,
+        scalesWithTextSize: Bool = false,
         lineHeight: Double? = nil,
         codeFontFamily: String? = nil,
         fontFaces: [MarkdownFontFace] = []
@@ -173,9 +182,34 @@ public struct MarkdownStyle: Hashable {
         self.paddingRight = paddingRight
         self.fontFamily = fontFamily
         self.fontSize = fontSize
+        self.scalesWithTextSize = scalesWithTextSize
         self.lineHeight = lineHeight
         self.codeFontFamily = codeFontFamily
         self.fontFaces = fontFaces
+    }
+}
+
+// MARK: - Text size
+
+extension MarkdownStyle {
+    /// The body size in marked.css, for a style that does not set one.
+    private static let defaultFontSize = 16
+
+    /// This style with the size it has at the given text size setting.
+    func resolved(for sizeCategory: ContentSizeCategory) -> MarkdownStyle {
+        #if os(OSX)
+        return self
+        #else
+        guard scalesWithTextSize else {
+            return self
+        }
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(sizeCategory))
+        let size = UIFontMetrics(forTextStyle: .body)
+            .scaledValue(for: CGFloat(fontSize ?? Self.defaultFontSize), compatibleWith: traits)
+        var style = self
+        style.fontSize = Int(size.rounded())
+        return style
+        #endif
     }
 }
 

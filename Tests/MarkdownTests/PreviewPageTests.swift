@@ -1,3 +1,4 @@
+import SwiftUI
 import WebKit
 import XCTest
 @testable import Markdown
@@ -144,13 +145,12 @@ final class PreviewPageTests: XCTestCase {
                 '> quote', '> - in quote', '```js\nlet a\n\n# not a title\n```', '```', '~~~', '````\n```\n\ntext\n````',
                 '    indented', '\tcode', '- x\n  ```\n  y\n  ```', '|a|b|\n|-|-|\n|1|2|', '---', '***', '[ref]', '[ref]: https://a.b',
                 'note[^1]', '[^1]: text', '<div>', '</div>', '<!--', '-->', '　', '全角　文字', '- [ ] todo', '**bold', 'end**',
-                '`` a ``', '```inline```', '1986. year', '\\', '$$', '&amp; <b>x</b>', '   ```', '+ plus', '* star', '`$a^2$`'];
+                '`` a ``', '```inline```', '1986. year', '\\', '$$', '$$a_1$$', 'x $$a_1$$ y', '$$\na\n\n- b\n$$', '&amp; <b>x</b>', '   ```', '+ plus', '* star', '`$a^2$`'];
             const pick = () => blocks[random(blocks.length)];
             const gaps = ['\n\n', '\n\n', '\n\n', '\n', '\n \t\n', '\n\n\n', '\r\n\r\n'];
             const compact = html => html.replace(/\s+/g, ' ').replace(/> </g, '><').trim();
             const whole = text => { const e = document.createElement('div');
-                const options = { rewrite: n => { if (n.type === 'element' && n.tagName === 'pre') n.children.push(copyElement()); } };
-                e.append(sanitizeMarkdown(markdown.default(text, options))); return compact(e.innerHTML); };
+                e.append(markdownPage.parse(markdownMath(text))); return compact(e.innerHTML); };
             let cutDocuments = 0;
             for (let round = 0; round < 400; round++) {
                 // Raw HTML and definitions turn cutting off, so leave them out of most rounds.
@@ -212,7 +212,93 @@ final class PreviewPageTests: XCTestCase {
         XCTAssertEqual(copied, "let a = 1\n|true")
     }
 
+    // MARK: - Formulas
+
+    func testDollarFormulas() async throws {
+        let view = try await makeView()
+        let documents = [
+            // Markdown would read the underscores, the backslashes and the list.
+            ("$$a_1 + b_1 \\\\ c$$", "1,0"),
+            ("$$\na\n\n- b\n$$", "1,0"),
+            ("inline $$a_1$$ and $$b_1$$", "0,2"),
+            ("$$a$$\n\ntext $$b$$", "1,1"),
+            ("花了$$，又花了$$", "0,0"),
+            ("```\n$$a$$\n```", "0,0"),
+            ("`$$a$$`", "0,0"),
+            ("$$\nnot closed", "0,0")
+        ]
+        for (index, (document, expected)) in documents.enumerated() {
+            view.setContent(document + "\n\nmarker\(index)")
+            try await wait(view, "root.textContent.includes('marker\(index)')")
+            let count = try await evaluate(view, """
+            (d => [d, root.querySelectorAll('.katex').length - d].join())(root.querySelectorAll('.katex-display').length)
+            """)
+            XCTAssertEqual(count, expected, document)
+            let leaked = try await evaluate(view, "/\\uE000|KaTeX:/.test(root.textContent)")
+            XCTAssertEqual(leaked, "false", document)
+        }
+    }
+
+    func testBrokenFormulaDoesNotStopThePreview() async throws {
+        let view = try await makeView()
+        view.setContent("before\n\n$$\\frac{$$\n\nafter")
+        try await wait(view, "root.textContent.includes('before') && root.textContent.includes('after')")
+        let shown = try await evaluate(view, "root.textContent.includes('\\\\frac{')")
+        XCTAssertEqual(shown, "true", "what was typed stays visible")
+    }
+
+    /// The host will line the preview up with the editor by line number.
+    func testFormulasKeepTheLineCount() async throws {
+        let view = try await makeView()
+        let same = try await evaluate(view, """
+        ['$$a$$', '$$\\na\\n\\nb\\n$$\\nc', '$$a\\nb$$', 'x $$a$$ y\\n$$\\nopen'].every(text =>
+            markdownMath(text).split('\\n').length === text.split('\\n').length)
+        """)
+        XCTAssertEqual(same, "true")
+    }
+
+    // MARK: - Selection
+
+    func testTextCanBeSelectedButControlsCannot() async throws {
+        let view = try await makeView()
+        view.setContent("words\n\n```\ncode\n```\n\n$$a$$")
+        try await wait(view, "!!root.querySelector('.copied') && !!root.querySelector('.katex')")
+        let styles = try await evaluate(view, """
+        ['p', 'code', '.copied', '.katex-mathml', '.katex-html'].map(s =>
+            getComputedStyle(root.querySelector(s)).webkitUserSelect).join()
+        """)
+        XCTAssertEqual(styles, "text,text,none,none,text")
+    }
+
+    /// The page's own menu can reload it, which would lose the document.
+    func testMenuOnlyOpensOnASelection() async throws {
+        let view = try await makeView()
+        view.setContent("words")
+        try await wait(view, "root.textContent.includes('words')")
+        let opens = try await evaluate(view, """
+        (() => { const opens = () => root.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        const before = opens(); getSelection().selectAllChildren(root); return [before, opens()].join(); })()
+        """)
+        XCTAssertEqual(opens, "false,true")
+    }
+
     // MARK: - Style
+
+    #if !os(OSX)
+    func testFontSizeFollowsTheTextSizeSetting() {
+        let style = MarkdownStyle(fontSize: 17, scalesWithTextSize: true)
+        for category in [ContentSizeCategory.extraSmall, .large, .extraExtraExtraLarge] {
+            // The size a native view gives the same font.
+            let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(category))
+            let native = UIFontMetrics(forTextStyle: .body)
+                .scaledFont(for: .systemFont(ofSize: 17), compatibleWith: traits).pointSize
+            XCTAssertEqual(style.resolved(for: category).fontSize, Int(native.rounded()))
+        }
+        XCTAssertEqual(style.resolved(for: .large).fontSize, 17)
+        XCTAssertEqual(MarkdownStyle(scalesWithTextSize: true).resolved(for: .large).fontSize, 16)
+        XCTAssertEqual(MarkdownStyle(fontSize: 17).resolved(for: .extraExtraExtraLarge).fontSize, 17, "off by default")
+    }
+    #endif
 
     func testStyleReachesThePage() async throws {
         let view = try await makeView()

@@ -54,6 +54,21 @@ struct ContentView: View {
 }
 ```
 
+### Formulas
+
+Write a formula between `$$`, in a line of text or on its own. The renderer's
+own `` `KaTeX:…` `` and ```` ```KaTeX ```` forms work as well.
+
+```markdown
+Euler: $$e^{i\pi} + 1 = 0$$
+
+$$
+\sum_{i=1}^n i = \frac{n(n+1)}{2}
+$$
+```
+
+A single `$` is left alone, since it is usually money.
+
 ### Remote images
 
 The preview treats the text as untrusted. Raw HTML is reduced to formatting
@@ -112,6 +127,18 @@ Markdown(content: $mdStr)
       codeFontFamily: "\"SF Mono\", Menlo, monospace"
     )
   )
+```
+
+#### Text size
+
+Set `scalesWithTextSize` to let the text follow the reader's text size setting.
+`fontSize` is then the size at the default setting. Limit the range the way you
+would for any SwiftUI view:
+
+```swift
+Markdown(content: $mdStr)
+  .markdownStyle(MarkdownStyle(fontSize: 17, scalesWithTextSize: true))
+  .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 ```
 
 #### App bundled fonts

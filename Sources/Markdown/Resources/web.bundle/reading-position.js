@@ -81,6 +81,15 @@
         });
     }
 
+    /// Makes a change that moves the text, such as a new font size, and returns
+    /// to the passage that was being read.
+    window.keepReadingPosition = change => {
+        capture();
+        change();
+        // At the top there is nothing to return to.
+        if (window.scrollY > 0) restore();
+    };
+
     window.addEventListener('scroll', () => {
         if (restoring || viewportChanged()) return;
         cancelAnimationFrame(frame);

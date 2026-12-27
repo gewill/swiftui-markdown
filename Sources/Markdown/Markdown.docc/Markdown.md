@@ -59,6 +59,23 @@ Font stacks use CSS `font-family` syntax, so fallbacks are written the way they
 are on the web. Changing the style on a preview that is already on screen
 updates it in place.
 
+Set ``MarkdownStyle/scalesWithTextSize`` to let the text follow the reader's
+text size setting.
+
+### Formulas
+
+A formula goes between `$$`, in a line of text or on its own:
+
+```markdown
+Euler: $$e^{i\pi} + 1 = 0$$
+
+$$
+\sum_{i=1}^n i = \frac{n(n+1)}{2}
+$$
+```
+
+A single `$` is left alone, since it is usually money.
+
 ### Light and dark
 
 The preview follows the environment's colour scheme. To pin it, pass one to
