@@ -13,7 +13,49 @@ adds on top of that baseline.
 
 ## [Unreleased]
 
+### Security
+
+- A document can no longer run scripts. Its text was pasted into a script with
+  hand-written escaping, which `` \` `` broke out of, and raw HTML went onto the
+  page unfiltered, so `<img onerror>` ran too. Text is now passed as a JSON
+  string, HTML is reduced to an allowlist, and a Content-Security-Policy lets
+  only the package's own scripts run.
+- A document can no longer open anything by itself. An `<iframe>` was enough to
+  launch the browser; now only following a link does.
+- **Behaviour change.** Images from the web are not loaded unless the host opts
+  in with `.markdownAllowsRemoteImages()`. They are replaced by their
+  description, linking to the original.
+- The debug warning about calls before the page is ready no longer prints the
+  document.
+
+### Added
+
+- `markdownAllowsRemoteImages(_:)`.
+- `Markdown.prewarm()`, which loads a page ahead of the first preview.
+
+### Changed
+
+- Closing a preview keeps its page, without the document, for the next one, and
+  drops it on a memory warning. Reopening a 1,000-character preview went from
+  about 580 ms to 20 ms (iPhone 17 simulator, iOS 27.3, 14 MB font).
+- Fonts are served to the web view as files instead of being base64-encoded into
+  a script. With the same font the longest main thread stall went from about
+  135 ms on every opening to 54 ms on the first and a single frame after that.
+- An edit renders and replaces only the part of the document around it. Changing
+  one word in 100,000 characters went from about 260 ms to 17 ms. Documents with
+  raw HTML, footnotes, link definitions or nested fences are still rendered
+  whole.
+- Updates that arrive while a render is running are merged into one that follows
+  it, so a long document no longer lags behind the typing.
+- The reading position is found by binary search instead of measuring every
+  block above the viewport on each frame.
+
 ### Fixed
+
+- Text that ends in a backslash, or contains `` \` ``, renders. The preview used
+  to keep showing the previous text.
+- Closed previews are released. Every one of them used to stay in memory.
+- The passage being read stays in place when the preview is resized.
 
 - The example's KaTeX page shows the syntax of a formula block and renders
   `\hat{\theta}`. The syntax block printed stray backslashes, which are not

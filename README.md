@@ -54,6 +54,26 @@ struct ContentView: View {
 }
 ```
 
+### Remote images
+
+The preview treats the text as untrusted. Raw HTML is reduced to formatting
+elements, no script in a document runs, and nothing opens unless a link is
+followed.
+
+Images from the web are not loaded by default either: that would tell their
+server when the text is read. A blocked image is replaced by its description,
+linking to the original. To load them:
+
+```swift
+Markdown(content: $mdStr)
+  .markdownAllowsRemoteImages()
+```
+
+### Opening the first preview faster
+
+The preview page is reused from one preview to the next. Call
+`Markdown.prewarm()` when an editor appears to have it ready for the first one.
+
 ### `.markdownStyle()`
 
 Setting markdown related styles.
