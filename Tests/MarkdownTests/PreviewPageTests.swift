@@ -436,7 +436,7 @@ final class PreviewPageTests: XCTestCase {
     }
 
     func testOpeningDetailsKeepsThePlace() async throws {
-        let view = try await makeView()
+        let view = try await makeVisibleView()
         view.setContent("<details><summary>s</summary>\n\n" + String(repeating: "inside\n\n", count: 300) + "</details>\n\n"
             + String(repeating: "after\n\n", count: 300))
         try await wait(view, "root.querySelectorAll('p').length === 600")
@@ -503,6 +503,44 @@ final class PreviewPageTests: XCTestCase {
         for _ in 0..<2000 where !view.pageLoaded { try await Task.sleep(nanoseconds: 5_000_000) }
         XCTAssertTrue(view.pageLoaded, "the page never became ready")
         return view
+    }
+
+    /// A view in a window. Elsewhere WebKit does not draw, and a page that is not
+    /// drawn has no scroll events. The window is transparent and lets clicks pass.
+    private func makeVisibleView() async throws -> MarkdownWebView {
+        let view = try await makeView()
+        #if os(OSX)
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0.01
+        window.ignoresMouseEvents = true
+        window.contentView?.addSubview(view)
+        window.orderFrontRegardless()
+        // Draw even behind other windows, or while the screen is locked.
+        let setting = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
+        if let webView = view.page?.webView, webView.responds(to: setting) {
+            typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+            unsafeBitCast(webView.method(for: setting), to: Setter.self)(webView, setting, false)
+        }
+        addTeardownBlock { @MainActor in window.close() }
+        #else
+        let window = UIWindow(frame: view.frame)
+        window.addSubview(view)
+        window.isHidden = false
+        addTeardownBlock { @MainActor in window.isHidden = true }
+        #endif
+        _ = try await evaluate(view, "requestAnimationFrame(() => { window.isDrawn = true; })")
+        for _ in 0..<200 {
+            if try await evaluate(view, "window.isDrawn === true") == "true" {
+                // The page settles into its size before it reports anything.
+                try await Task.sleep(nanoseconds: 300_000_000)
+                return view
+            }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let state = try await evaluate(view, "document.visibilityState")
+        throw XCTSkip("\(state): the page is not drawn here, so it cannot be scrolled by hand")
     }
 
     private func evaluate(_ view: MarkdownWebView, _ expression: String) async throws -> String {
