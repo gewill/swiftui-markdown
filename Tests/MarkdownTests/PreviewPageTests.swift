@@ -354,7 +354,8 @@ final class PreviewPageTests: XCTestCase {
                     const line = text.slice(0, text.indexOf(id)).split('\n').length - 1;
                     const top = element.getBoundingClientRect().top + scrollY;
                     const found = markdownScrollSync.offsetForLine(line);
-                    if (Math.abs(found - top) > 12) return JSON.stringify({ edit, id, line, top, found, html: element.outerHTML });
+                    // The first line starts at the top of the page, above the padding.
+                    if (line === 0 ? found > top : Math.abs(found - top) > 12) return JSON.stringify({ edit, id, line, top, found, html: element.outerHTML });
                 }
                 for (let k = 0; k < 5; k++) {
                     const offset = random(height), back = markdownScrollSync.offsetForLine(markdownScrollSync.lineForOffset(offset));
