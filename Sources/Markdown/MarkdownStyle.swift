@@ -170,10 +170,10 @@ public struct MarkdownStyle: Hashable {
         paddingRight: Int? = nil,
         fontFamily: String? = nil,
         fontSize: Int? = nil,
-        scalesWithTextSize: Bool = false,
         lineHeight: Double? = nil,
         codeFontFamily: String? = nil,
-        fontFaces: [MarkdownFontFace] = []
+        fontFaces: [MarkdownFontFace] = [],
+        scalesWithTextSize: Bool = false
     ) {
         self.padding = padding
         self.paddingTop = paddingTop

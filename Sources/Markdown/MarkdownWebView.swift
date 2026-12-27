@@ -241,6 +241,9 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
     private weak var scrollProxy: MarkdownScrollProxy?
     private var requestedLine: Double?
     private var isScrolling = false
+    /// Counts the proxies this view has had, to tell what was meant for an
+    /// earlier one.
+    private var scrollConnection = 0
 
     func setScrollProxy(_ proxy: MarkdownScrollProxy?) {
         guard proxy !== scrollProxy else {
@@ -251,15 +254,17 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
         }
         scrollProxy = proxy
         proxy?.view = self
-        // What the last one asked for no longer counts.
+        // What the last one asked for no longer counts, nor does the answer to it.
         requestedLine = nil
+        isScrolling = false
+        scrollConnection += 1
         if pageLoaded {
             reportScrolling()
         }
     }
 
     private func reportScrolling() {
-        callPage("markdownScrollSync.setReporting", scrollProxy == nil ? "false" : "true")
+        callPage("markdownScrollSync.connect", scrollProxy == nil ? "0" : "\(scrollConnection)")
         if let line = requestedLine {
             scroll(toLine: line)
         }
@@ -272,8 +277,9 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
             return
         }
         isScrolling = true
+        let connection = scrollConnection
         callPage("markdownScrollSync.scrollToLine", "\(line)") { [weak self] _ in
-            guard let self = self else {
+            guard let self = self, connection == self.scrollConnection else {
                 return
             }
             self.isScrolling = false
@@ -573,14 +579,17 @@ extension MarkdownWebView: WKScriptMessageHandler {
             return
         }
 
-        if message.name == Constants.mdPreviewDidScroll, let line = message.body as? Double {
-            requestedLine = nil
-            scrollProxy?.onScroll?(line)
-            return
-        }
-
-        if message.name == Constants.mdPreviewDidOpenSource, let line = message.body as? Double {
-            scrollProxy?.onOpenSource?(line)
+        if message.name == Constants.mdPreviewDidScroll || message.name == Constants.mdPreviewDidOpenSource {
+            // It may have been sent just before another proxy took over.
+            guard let body = message.body as? [Double], body.count == 2, body[1] == Double(scrollConnection) else {
+                return
+            }
+            if message.name == Constants.mdPreviewDidOpenSource {
+                scrollProxy?.onOpenSource?(body[0])
+            } else {
+                requestedLine = nil
+                scrollProxy?.onScroll?(body[0])
+            }
             return
         }
 

@@ -129,7 +129,7 @@ const markdownLines = (() => {
             for (const [start, end] of raw) {
                 if (start.test(rest)) return done({ html: end && end.test(rest) ? null : { end } });
             }
-            if (!continues && lonelyTag.test(rest)) return done({ html: { end: null } });
+            if ((!continues || !isInside) && lonelyTag.test(rest)) return done({ html: { end: null } });
             if (!continues && definition.test(rest)) return done();
         }
         if (continues) containers = outer;
@@ -145,7 +145,7 @@ const markdownLines = (() => {
 
 const markdownMath = (() => {
     const hasCJK = /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/;
-    const hasSentence = /[\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]|[a-z]{3,}[,.]? +[a-z]{3,}/i;
+    const hasSentence = /[\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]|[a-z]{2,}[,.]? +[a-z]{2,}/i;
     const hasOperator = /[\^_={}+<>|/*\u00b1\u00d7\u00f7\u2200-\u22ff-]/;
 
     /// Whether what stands between two $$ is a formula rather than prose.
@@ -156,27 +156,107 @@ const markdownMath = (() => {
         if (isInline && (formula !== source || formula.includes(']('))) return false;
         if (/\\[a-z{}|,;:! \\]/i.test(formula)) return true;
         if (hasSentence.test(formula)) return false;
+        // "$$Profit$$"
+        if (/[a-z]{4,}/i.test(formula) && !hasOperator.test(formula)) return false;
         return !hasCJK.test(formula) || (!isInline && hasOperator.test(formula));
     }
 
     /// `extraLines` keeps the lines below where they are. An empty group is
     /// nothing in a formula, and unlike an empty line does not end a paragraph.
-    function codeSpan(source, isDisplay, isInTable, extraLines = 0) {
+    function codeSpan(source, isDisplay, extraLines = 0) {
         // A % would hide whatever follows it.
-        let formula = source.replace(/(\\[^])|%/g, (match, escaped) => escaped || '\\%').replace(/\s+/g, ' ').trim();
-        if (isInTable) formula = formula.replace(/\\\|/g, '\\Vert ').replace(/\|/g, '\\|');
+        const formula = source.replace(/(\\[^])|%/g, (match, escaped) => escaped || '\\%').replace(/\s+/g, ' ').trim();
         return `\`KaTeX:${isDisplay ? displayMathMark : ''}${formula}${'\n{}'.repeat(extraLines)}\``;
     }
 
-    // What has to be copied as it is: the address of a link, the name of a
-    // reference, a tag, or a bare address. Bounded, so that a long paragraph
-    // of openings without an end does not take forever.
-    const verbatim = new RegExp([
-        /\]\((?:[^()\\]|\\[^]|\((?:[^()\\]|\\[^]){0,2000}\)){0,2000}\)/,
-        /\]\[[^\]]{0,1000}\]/,
-        /<[a-z/!?][^>]{0,4000}>/,
-        /(?:https?:\/\/|www\.)\S+/
-    ].map(part => part.source).join('|'), 'iy');
+    // What has to be copied as it is, starting at a [, ], < or !: the address of
+    // a link, a reference, the description of a picture, a tag, and code in raw
+    // HTML. Each returns the offset past it, or -1. They look no further than
+    // this, or a long text of openings without an end would take forever.
+    const reach = 4000;
+
+    /// The offset past the bracket that closes the one at `start`.
+    function closingBracket(text, start, open, close, limit) {
+        let depth = 0;
+        for (let index = start; index < limit; index += 1) {
+            if (text[index] === '\\') index += 1;
+            else if (text[index] === open) depth += 1;
+            else if (text[index] === close && (depth -= 1) === 0) return index + 1;
+        }
+        return -1;
+    }
+
+    /// The address and title of a link, from the parenthesis at `start`.
+    function linkEnd(text, start) {
+        const limit = Math.min(text.length, start + reach);
+        const skipSpace = from => {
+            while (from < limit && /\s/.test(text[from])) from += 1;
+            return from;
+        };
+        let index = skipSpace(start + 1);
+        if (text[index] === '<') {
+            index = closingBracket(text, index, '<', '>', limit);
+            if (index < 0) return -1;
+        } else {
+            let depth = 0;
+            for (; index < limit && !/\s/.test(text[index]); index += 1) {
+                if (text[index] === '\\') index += 1;
+                else if (text[index] === '(' && (depth += 1) > 32) return -1; // The parser's own limit.
+                else if (text[index] === ')' && (depth -= 1) < 0) return index + 1;
+            }
+            if (depth !== 0) return -1;
+        }
+        index = skipSpace(index);
+        if (/["']/.test(text[index] || '')) {
+            const quote = text[index];
+            for (index += 1; index < limit && text[index] !== quote; index += 1) if (text[index] === '\\') index += 1;
+            index = skipSpace(index + 1);
+        } else if (text[index] === '(') {
+            index = closingBracket(text, index, '(', ')', limit);
+            if (index < 0) return -1;
+            index = skipSpace(index);
+        }
+        return index < limit && text[index] === ')' ? index + 1 : -1;
+    }
+
+    const labelOf = label => label.replace(/\s+/g, ' ').trim().toLowerCase();
+    const tag = /<(?:[a-z][^\s/>]*(?:[^>"']|"[^"]{0,4000}"|'[^']{0,4000}'){0,4000}|\/[a-z][^>]{0,200}|!--[^]{0,4000}?--|[!?][^>]{0,4000}|[^\s<>]{1,4000})>/iy;
+    const codeTag = /<(code|pre|kbd|samp|tt|script|style|textarea)(?=[\s>])/iy;
+
+    /// `labels` are the references the document defines, if they contain $$.
+    function verbatimEnd(text, index, labels) {
+        const character = text[index];
+        if (character === '<') {
+            tag.lastIndex = index;
+            if (!tag.test(text)) return -1;
+            const end = tag.lastIndex;
+            codeTag.lastIndex = index;
+            const name = codeTag.exec(text);
+            if (!name) return end;
+            const close = text.slice(end, end + reach).toLowerCase().indexOf(`</${name[1].toLowerCase()}`);
+            return close < 0 ? end : end + close;
+        }
+        if (character === ']') {
+            if (text[index + 1] === '(') return linkEnd(text, index + 1);
+            return text[index + 1] === '[' ? closingBracket(text, index + 1, '[', ']', Math.min(text.length, index + 1000)) : -1;
+        }
+        const start = character === '!' ? index + 1 : index;
+        if (text[start] !== '[' || (character === '[' && labels.size === 0)) return -1;
+        const end = closingBracket(text, start, '[', ']', Math.min(text.length, start + 1000));
+        if (end < 0) return -1;
+        if (labels.has(labelOf(text.slice(start + 1, end - 1)))) return end;
+        if (character === '[') return -1;
+        // The description of a picture is plain text.
+        if (text[end] === '(') return linkEnd(text, end);
+        return text[end] === '[' ? closingBracket(text, end, '[', ']', Math.min(text.length, end + 1000)) : -1;
+    }
+
+    /// Whether the word that `index` is in started as an address.
+    function isInAddress(text, index) {
+        let start = index;
+        while (start > 0 && index - start < 2000 && !/[\s<]/.test(text[start - 1])) start -= 1;
+        return /(?:^|[^a-z])(?:[a-z][a-z0-9+.-]{1,31}:\/\/|www\.)/i.test(text.slice(start, index));
+    }
 
     /// The offset of the $$ that ends a formula in [from, to), or -1.
     function closing(text, from, to) {
@@ -201,6 +281,16 @@ const markdownMath = (() => {
         if (!source.includes('$$')) return source;
 
         const lines = source.replace(/\r\n?/g, '\n').split('\n');
+        const labels = new Set();
+        if (source.includes(']:')) {
+            for (const line of lines) {
+                const label = /^[ >]*\[((?:[^\[\]\\]|\\.)*\$\$(?:[^\[\]\\]|\\.)*)\]:/.exec(line);
+                if (label) labels.add(labelOf(label[1]));
+            }
+        }
+        // The parser skips a byte order mark.
+        const mark = lines[0].startsWith('\uFEFF') ? '\uFEFF' : '';
+        lines[0] = lines[0].slice(mark.length);
         const result = [];
 
         /// A formula over several lines, opened by the $$ at the start of `first`.
@@ -243,11 +333,13 @@ const markdownMath = (() => {
                 }
                 index = end;
             };
-            while (index < text.length) {
+            const special = /[\\`[\]<!]|\$\$/g;
+            while (true) {
                 // Nothing before this can matter.
-                const next = text.slice(index).search(/[\\`\]<hw$]/i);
-                if (next < 0) break;
-                if (next > 0) copy(index + next);
+                special.lastIndex = index;
+                const next = special.exec(text);
+                if (!next) break;
+                if (next.index > index) copy(next.index);
 
                 const character = text[index];
                 if (character === '\\') {
@@ -262,12 +354,14 @@ const markdownMath = (() => {
                     continue;
                 }
                 if (character !== '$') {
-                    verbatim.lastIndex = index;
-                    copy(verbatim.test(text) ? verbatim.lastIndex : index + 1);
+                    const end = verbatimEnd(text, index, labels);
+                    copy(end < 0 ? index + 1 : end);
                     continue;
                 }
-                if (text[index + 1] !== '$') {
-                    copy(index + 1);
+                if (isInAddress(text, index)) {
+                    let end = index;
+                    while (end < text.length && !/[\s<]/.test(text[end])) end += 1;
+                    copy(end);
                     continue;
                 }
 
@@ -278,18 +372,31 @@ const markdownMath = (() => {
                 if (close >= 0) {
                     const formula = text.slice(index + 2, close);
                     const isAlone = /^[ >]*$/.test(before) && text.slice(close + 2, end).trim() === '';
-                    // "$$5-$$10" is a range.
-                    if (isFormula(formula, !isAlone) && (isAlone || !/\d/.test(text[close + 2] || ''))) {
-                        output += codeSpan(formula, isAlone, isTable);
+                    const after = text[close + 2] || '';
+                    // "$$5-$$10" is a range. Next to another code span the
+                    // backticks of both would run together. And a | ends a cell.
+                    if (isFormula(formula, !isAlone) && (isAlone || !/[\d`]/.test(after)) && !output.endsWith('`') &&
+                        !(isTable && /(?:^|[^\\])\|/.test(formula))) {
+                        output += codeSpan(formula, isAlone);
                         index = close + 2;
                         continue;
                     }
                 } else if (text.slice(index, end).trim() === rests[line].trim()) {
                     const block = findBlock(from + line, rests[line].trimStart(), states[line].containers);
                     if (block) {
-                        output += codeSpan(block.formula, true, false, block.last - from - line);
-                        result.push(output);
-                        return { next: block.last + 1, state: { ...states[line], isParagraph: true } };
+                        output += codeSpan(block.formula, true, block.last - from - line);
+                        if (block.last + 1 >= to) {
+                            result.push(output);
+                            return { next: block.last + 1, state: { ...states[line], isParagraph: true } };
+                        }
+                        // The paragraph goes on below the formula.
+                        while (from + line <= block.last) {
+                            index = text.indexOf('\n', index) + 1;
+                            line += 1;
+                        }
+                        lineStart = index;
+                        output += '\n';
+                        continue;
                     }
                 }
                 copy(index + 2);
@@ -321,6 +428,6 @@ const markdownMath = (() => {
             index = converted.next;
             state = converted.state;
         }
-        return result.join('\n');
+        return mark + result.join('\n');
     };
 })();

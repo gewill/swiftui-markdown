@@ -26,6 +26,10 @@ import SwiftUI
 /// Likewise, call ``scroll(toLine:)`` only when someone scrolls the editor, and
 /// not for the scrolling that ``onScroll`` causes. The two would push each other.
 ///
+/// Keep one proxy for as long as the editor and the preview are on screen, for
+/// instance in a `@State` property. Handing the preview another one starts
+/// afresh. Use it on the main thread.
+///
 /// This is a plain object rather than observed state, because it is used for
 /// every frame of a scroll and none of them should update a view.
 public final class MarkdownScrollProxy {
@@ -36,13 +40,13 @@ public final class MarkdownScrollProxy {
     public var onScroll: ((Double) -> Void)?
 
     /// Called when someone double-clicks or double-taps the preview, with the
-    /// line under the pointer.
+    /// line under the pointer. Links and copy buttons keep their own meaning.
     public var onOpenSource: ((Double) -> Void)?
 
     public init() {}
 
     /// Scrolls the preview to a line, and keeps it there while the text changes,
-    /// until someone scrolls the preview.
+    /// until someone scrolls the preview. Without a preview it does nothing.
     public func scroll(toLine line: Double) {
         view?.scroll(toLine: line)
     }
