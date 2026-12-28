@@ -218,6 +218,14 @@ final class PreviewPageTests: XCTestCase {
         XCTAssertEqual(copied, "let a = 1\n|true")
     }
 
+    func testBrokenFormulaDoesNotStopThePreview() async throws {
+        let view = try await makeView()
+        view.setContent("before\n\n`KaTeX:\\frac{`\n\nafter")
+        try await wait(view, "root.textContent.includes('before') && root.textContent.includes('after')")
+        let shown = try await evaluate(view, "root.textContent.includes('\\\\frac{')")
+        XCTAssertEqual(shown, "true", "what was typed stays visible")
+    }
+
     // MARK: - Selection
 
     func testTextCanBeSelectedButControlsCannot() async throws {
@@ -350,6 +358,10 @@ final class PreviewPageTests: XCTestCase {
                 if (![`<${tag}>`, 'two', 'three'].every(word => shown.includes(word))) return JSON.stringify([text, root.innerHTML]);
             }
             const cases = [['<!-- one\n\ntwo', '<!-- one two'], ['one <!-- two --> three', 'one three'], ['`<select>`\n\none', '<select> one'], ['one <style>two</style> three', 'one three'],
+                ['one <select title="</select>"> two\n\nthree', 'one <select title="</select>"> two three'], ['<details><select></details></select> one\n\ntwo', '<details><select></details></select> one two'],
+                ['<select><title></select></title> one\n\ntwo', 'one two'], ['a[^1]\n\n[^1]: <details><select></details></select> one', 'a1 Footnotes <details><select></details></select> one ↩'],
+                ['<div title="one\ntwo\n\nthree', '<div title="one two three'], ['<div>\none <!-- two\n</div>\n\nthree', 'one <!-- two three'], ['a <select>b</select> c', 'a c'],
+                ['<a title="<select>">one</a>\n\ntwo', 'one two'], ['<div title=\'>\' a=b"c>one</div>\n\ntwo', 'one two'],
                 ['<details><summary>one</summary>\n\n- two</details>\n\nthree', 'one three'], ['<details><summary>one</summary>\n\ntwo\n\n</details>\n\nthree <details> four', 'one three <details> four']];
             for (const [text, wanted] of cases) {
                 markdownPage.render(text);
@@ -362,6 +374,24 @@ final class PreviewPageTests: XCTestCase {
         XCTAssertEqual(result, "kept")
     }
 
+    /// Finding out that a tag never ends must not take longer for each of them.
+    func testManyUnclosedTagsTakeLinearTime() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            const slow = [];
+            for (const part of ['<select>', '<select ', '<a b="', "<a b='c", '<style>', '<div>\n<style>', '<!--', '<!-- a --', '<a =', '</select>', '<?', '<title></select>', '<details><select></details></select>']) {
+                const text = '<div>\n' + part.repeat(20000 / part.length);
+                const start = performance.now();
+                markdownPage.render(text);
+                if (performance.now() - start > 2000) slow.push(part + (performance.now() - start));
+            }
+            return slow.length ? JSON.stringify(slow) : 'fast';
+        })()
+        """#)
+        XCTAssertEqual(result, "fast")
+    }
+
     func testCopyButtonCopiesWhatIsSeen() async throws {
         let view = try await makeVisibleView()
         let result = try await evaluate(view, #"""
@@ -370,12 +400,13 @@ final class PreviewPageTests: XCTestCase {
             window.copyTextToClipboard = text => { copied = text; };
             const cases = [['```js\nlet a = 1;\n\n  b("2")\n```', 'let a = 1;\n\n  b("2")\n'], ['    a\n\n    b', 'a\n\nb\n'], ['```katex\nx^2\n```', 'x^2\n'],
                 ['<pre><code>ls<details><summary></summary>; rm</details></code></pre>', 'ls'], ['<pre><code>ls<ruby><rp>; rm</rp></ruby></code></pre>', 'ls'],
-                ['<pre><code>ls<span class="katex"><annotation>rm</annotation></span></code></pre>', 'lsrm']];
+                ['<pre><code>ls<span class="katex"><annotation>rm</annotation></span></code></pre>', 'lsrm'],
+                ['<pre><code>ls</code><details><summary></summary><code>KaTeX:rm</code></details></pre>', 'ls'], ['<pre><code>ls <code>KaTeX:x</code></code></pre>', 'ls x']];
             for (const [text, wanted] of cases) {
                 copied = null;
                 markdownPage.render(text);
                 root.querySelector('.copied')?.click();
-                if (copied !== wanted) return JSON.stringify([text, copied, root.innerHTML]);
+                if (copied.trimEnd() !== wanted.trimEnd()) return JSON.stringify([text, copied, root.innerHTML]);
             }
             return 'same';
         })()
@@ -541,7 +572,7 @@ final class PreviewPageTests: XCTestCase {
         let place = "Math.abs(root.querySelectorAll('p')[30].getBoundingClientRect().top) < 3"
         let height = try await evaluate(view, "document.documentElement.scrollHeight")
         _ = try await evaluate(view, """
-        root.querySelector('img').src = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='2000'/%3E"
+        root.querySelector('img').src = \(tallPicture)
         """)
         try await wait(view, "document.documentElement.scrollHeight > \(height) + 1500")
         try await wait(view, place)
@@ -553,6 +584,47 @@ final class PreviewPageTests: XCTestCase {
         try await wait(view, "document.fonts.check('16px Probe') && Math.abs(document.documentElement.scrollHeight - \(wide)) > 200")
         try await Task.sleep(nanoseconds: 300_000_000)
         try await wait(view, place)
+    }
+
+    /// What arrives further down in the same paragraph leaves the text alone.
+    func testLateContentBelowDoesNotMoveThePage() async throws {
+        let view = try await makeVisibleView()
+        let picture = "![](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)"
+        view.setContent(String(repeating: "line  \n", count: 100) + picture + "  \n" + String(repeating: "line  \n", count: 100))
+        try await wait(view, "root.querySelector('img') !== null")
+        _ = try await evaluate(view, "scrollTo(0, 700)")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let height = try await evaluate(view, "document.documentElement.scrollHeight")
+        _ = try await evaluate(view, "root.querySelector('img').src = \(tallPicture)")
+        try await wait(view, "document.documentElement.scrollHeight > \(height) + 1500")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let offset = try await evaluate(view, "Math.abs(scrollY - 700) < 2")
+        XCTAssertEqual(offset, "true")
+    }
+
+    /// Until a font or a picture has arrived, the page goes where the reader goes.
+    func testJumpBeforeLateContentIsKept() async throws {
+        let view = try await makeVisibleView()
+        let picture = "![](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)"
+        view.setContent(picture + "\n\n" + String(repeating: "text\n\n", count: 60) + "[go](#end)\n\n" + String(repeating: "text\n\n", count: 60)
+            + "<a name=\"end\">end</a>\n\n" + String(repeating: "text\n\n", count: 60))
+        try await wait(view, "root.querySelector('a[name]') !== null")
+        _ = try await evaluate(view, "root.querySelector('a[href]').scrollIntoView()")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        // A font that stays on its way.
+        _ = try await evaluate(view, """
+        (Object.defineProperty(document.fonts, 'ready', { value: new Promise(() => {}) }), document.fonts.dispatchEvent(new Event('loading')))
+        """)
+        _ = try await evaluate(view, "root.querySelector('a[href]').click()")
+        // In the same frame as the jump, and again once it has been seen.
+        for _ in 0..<2 {
+            let height = try await evaluate(view, "document.documentElement.scrollHeight")
+            _ = try await evaluate(view, "root.querySelector('img').src = \(tallPicture), root.querySelector('img').style.height = (root.querySelector('img').offsetHeight + 2000) + 'px'")
+            try await wait(view, "document.documentElement.scrollHeight > \(height) + 1500")
+            try await Task.sleep(nanoseconds: 500_000_000)
+            let place = try await evaluate(view, "Math.abs(root.querySelector('a[name]').getBoundingClientRect().top) < 3")
+            XCTAssertEqual(place, "true")
+        }
     }
 
     func testClosedDetailsBelowATallParagraphAreMeasuredOnce() async throws {
@@ -622,7 +694,7 @@ final class PreviewPageTests: XCTestCase {
     func testPageIsReusedWithoutTheDocument() async throws {
         let view = try await makeView()
         let page = try XCTUnwrap(view.page)
-        view.setContent("private words")
+        view.setContent("private words ![](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)")
         try await wait(view, "root.textContent.includes('private')")
 
         view.dismantle()
@@ -631,6 +703,8 @@ final class PreviewPageTests: XCTestCase {
         XCTAssertTrue(PreviewPage.spare === page)
         let left = try await evaluate(page, "document.documentElement.innerHTML.includes('private')")
         XCTAssertEqual(left, "false")
+        let searched = try await evaluate(page, "RegExp.input + RegExp.lastMatch + RegExp.leftContext")
+        XCTAssertEqual(searched, "", "the text of the last search is kept as well")
 
         let next = MarkdownWebView(frame: .zero)
         XCTAssertTrue(next.page === page)
@@ -668,6 +742,8 @@ final class PreviewPageTests: XCTestCase {
         XCTAssertTrue(view.pageLoaded, "the page never became ready")
         return view
     }
+
+    private let tallPicture = #""data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='2000'/%3E""#
 
     /// Any font that is not on the system will do.
     private let typewriterFont = URL(

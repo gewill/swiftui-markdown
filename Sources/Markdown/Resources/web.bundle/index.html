@@ -16,6 +16,8 @@
       user-select: none;
       -webkit-user-select: none;
       min-height: 100%;
+      /* reading-position.js does this, on every system. */
+      overflow-anchor: none;
     }
 
 /* Text can be selected and copied; the space around it cannot. */
@@ -27,6 +29,10 @@
 .markdown-body pre .copied, .markdown-body .katex-mathml {
   -webkit-user-select: none;
   user-select: none;
+}
+
+.markdown-body .markdown-copying .katex-mathml {
+  display: none;
 }
 
 /* A formula can draw outside its box, and a link around it would reach just as

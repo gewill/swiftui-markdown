@@ -110,7 +110,7 @@ const sanitizeMarkdown = (() => {
                 element.replaceWith(blockedMedia(element));
             } else if (!allowedTags.has(tag)) {
                 element.replaceWith(...element.childNodes);
-            } else if (tag === 'input' && element.getAttribute('type') !== 'checkbox') {
+            } else if (tag === 'input' && element.type !== 'checkbox') {
                 element.remove();
             } else if (tag === 'img') {
                 const url = parseURL(element.getAttribute('src'));

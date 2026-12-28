@@ -8,42 +8,114 @@ const markdownPage = (() => {
     let isPlain = false;
 
     // Tags that hide or swallow the text after them until they are closed.
-    const swallowing = 'script|style|iframe|object|noscript|noframes|noembed|template|title|textarea|select|plaintext|xmp|' +
-        'details|audio|video|svg|math|rp';
-    const mayReachOn = new RegExp(`<(?:${swallowing})(?![\\w-])|<[!?]`, 'i');
+    const swallowing = new Set(('script style iframe object noscript noframes noembed template title textarea select ' +
+        'plaintext xmp details audio video svg math rp').split(' '));
+    // The ones in which other tags are no tags.
+    const verbatim = new Set('script style iframe noframes noembed title textarea xmp'.split(' '));
+    // Follows the document on its way through the parser. A name the document
+    // cannot guess, or it could bring its own.
+    const endMark = 'end-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16)).join('');
+
+    const skip = (pattern, text, index) => {
+        pattern.lastIndex = index;
+        return pattern.test(text) ? pattern.lastIndex : index;
+    };
+
+    /// Where the tag or comment at `start` ends, the way a browser reads it, or
+    /// -1 if it does not.
+    function tagEnd(text, start) {
+        const after = (end, from) => {
+            const index = text.indexOf(end, from);
+            return index < 0 ? -1 : index + end.length;
+        };
+        if (text.startsWith('<!--', start)) {
+            const end = skip(/-?>/y, text, start + 4);
+            if (end > start + 4) return end;
+            const close = skip(/[^]*?--!?>/y, text, start + 4);
+            return close > start + 4 ? close : -1;
+        }
+        if (!/[a-z]/i.test(text[text[start + 1] === '/' ? start + 2 : start + 1] || '')) return after('>', start + 2);
+        let index = skip(/\/?[^\s/>]*/y, text, start + 1);
+        while (index < text.length) {
+            index = skip(/[\s/]*/y, text, index);
+            if (text[index] === '>') return index + 1;
+            index = skip(/=?[^\s/>=]*/y, text, index);
+            const value = skip(/\s*=\s*/y, text, index);
+            if (value === index) continue;
+            if (text[value] === '"' || text[value] === "'") {
+                index = after(text[value], value + 1);
+                if (index < 0) return -1;
+            } else {
+                index = skip(/[^\s>]*/y, text, value);
+            }
+        }
+        return -1;
+    }
+
+    /// The swallowing tags in a piece of HTML, and those that never end.
+    function tagsIn(text) {
+        const tags = [];
+        const start = /<(?:(\/?)([a-z][^\s/>]*)|[!?/])/gi;
+        const lacksEnd = new Set();
+        let unended = 0;
+        for (let match = start.exec(text); match; match = start.exec(text)) {
+            const { index, 1: slash, 2: tag } = match;
+            const name = (tag || '').toLowerCase();
+            // Looking for an end that is not there takes the rest of the text.
+            const end = unended < 100 ? tagEnd(text, index) : -1;
+            if (end < 0) {
+                unended += 1;
+                start.lastIndex = index + 1;
+                tags.push({ index, name, end: index + 1, isEnded: false });
+                continue;
+            }
+            start.lastIndex = end;
+            if (!swallowing.has(name)) continue;
+            tags.push({ index, name, end, isClosing: slash === '/', isEnded: true });
+            if (slash || !verbatim.has(name) || lacksEnd.has(name)) continue;
+            const closing = new RegExp(`</${name}(?=[\\s/>])`, 'gi');
+            closing.lastIndex = end;
+            const found = closing.exec(text);
+            if (found) start.lastIndex = found.index;
+            else lacksEnd.add(name);
+        }
+        return tags;
+    }
 
     /// Someone who writes about a <select> does not mean one. Without its end it
     /// would take the rest of the document with it, so it is shown as text.
-    /// Works on the parsed document: what stands in code is no tag.
-    function showUnclosedTags() {
-        const tags = new RegExp(`<(/?)(${swallowing})(?![\\w-])`, 'gi');
-        const ends = { '<!--': '-->', '<![C': ']]>', '<?': '?>' };
+    /// Works on the parsed document: what stands in code is no tag. `showsAll`
+    /// shows every tag that could swallow anything, closed or not.
+    function showUnclosedTags({ showsAll }) {
         // From the end to the start. Returns the closing tags in `node` that
         // have nothing to close in there.
-        const visit = node => {
+        const visit = (node, showsAll) => {
             const closing = new Map();
             const count = (name, change) => closing.set(name, (closing.get(name) || 0) + change);
             for (const child of node.children.slice().reverse()) {
-                if (child.children) visit(child).forEach((number, name) => count(name, number));
+                // Notes move to the end of the page, away from what could close them.
+                if (child.children) visit(child, showsAll || child.type === 'footnoteDefinition').forEach((number, name) => count(name, number));
                 if (child.type !== 'html') continue;
                 const { value } = child;
-                const unclosed = [];
-                const end = ends[/^\s*(<!--|<!\[C|<\?)/.exec(value)?.[1]];
-                if (end) {
-                    if (!value.includes(end)) unclosed.push(value.indexOf('<'));
-                } else {
-                    for (const { index, 1: slash, 2: tag } of Array.from(value.matchAll(tags)).reverse()) {
-                        const name = tag.toLowerCase();
-                        if (slash) count(name, 1);
-                        else if (closing.get(name) > 0) count(name, -1);
-                        else unclosed.push(index);
+                const parts = [];
+                let rest = value.length;
+                for (const { index, name, end, isClosing, isEnded } of tagsIn(value).reverse()) {
+                    if (isEnded && !showsAll && (isClosing || closing.get(name) > 0)) {
+                        count(name, isClosing ? 1 : -1);
+                        continue;
                     }
+                    // Its attributes may hold more that looks like a tag.
+                    parts.push(value.slice(end, rest), value.slice(index, end).replace(/</g, '&lt;'));
+                    rest = index;
                 }
-                for (const index of unclosed) child.value = `${child.value.slice(0, index)}&lt;${child.value.slice(index + 1)}`;
+                child.value = value.slice(0, rest) + parts.reverse().join('');
             }
             return closing;
         };
-        return tree => { visit(tree); };
+        return tree => {
+            visit(tree, showsAll);
+            tree.children.push({ type: 'html', value: `<wbr id="${endMark}">` });
+        };
     }
 
     const buttons = new WeakSet();
@@ -65,10 +137,20 @@ const markdownPage = (() => {
         }
     };
 
-    function parse(source) {
-        const remarkPlugins = mayReachOn.test(source) ? [showUnclosedTags] : [];
+    function parse(source, showsAll = false) {
+        const mayHoldTags = /<[a-z/!?]/i.test(source);
+        const remarkPlugins = mayHoldTags ? [[showUnclosedTags, { showsAll }]] : [];
         const html = markdown.default(source, { ...options, remarkPlugins });
-        return sanitizeMarkdown(html, { allowsRemoteImages });
+        const content = sanitizeMarkdown(html, { allowsRemoteImages });
+        if (mayHoldTags) {
+            // Tags that cross each other can still swallow the rest. The parser
+            // has the last word: if the mark is not where it was put, neither is
+            // the text before it.
+            const mark = content.getElementById(endMark);
+            if (!showsAll && (!mark || mark.closest('details,svg,rp'))) return parse(source, true);
+            mark?.remove();
+        }
+        return content;
     }
 
     /// Shows the document as plain text if it cannot be rendered. Leaving the
@@ -142,6 +224,8 @@ const markdownPage = (() => {
         if (location.hash) history.replaceState(null, '', location.pathname);
         getSelection().removeAllRanges();
         scrollTo(0, 0);
+        // `RegExp.input` holds on to the last text that was searched.
+        /^/.test('');
     }
 
     function setTheme(mode) {
@@ -172,15 +256,27 @@ const markdownPage = (() => {
         element.textContent = css;
     }
 
+    /// What is seen is what is copied. A block that is a formula and nothing else
+    /// is copied as it was written.
+    function textOf(block) {
+        const formula = block.querySelector('.katex');
+        const isWhole = formula && Array.from(block.childNodes).every(node =>
+            node.textContent.trim() === '' || (node.contains(formula) && node.textContent === formula.textContent));
+        if (isWhole && formula.getClientRects().length > 0) return formula.querySelector('annotation').textContent;
+        // Without the MathML, which repeats every formula out of sight.
+        block.classList.add('markdown-copying');
+        const text = block.innerText;
+        block.classList.remove('markdown-copying');
+        return text;
+    }
+
     // One listener for every copy button: inline handlers would need the policy
     // to allow inline scripts, which is what keeps scripts in a document out.
     root.addEventListener('click', event => {
         const button = event.target.closest('.copied');
         const block = button && button.closest('pre');
         if (!block) return;
-        // What is seen is what is copied. A formula is copied as it was written.
-        const formula = block.querySelector('.katex annotation');
-        copyTextToClipboard(formula ? formula.textContent : block.innerText, () => {
+        copyTextToClipboard(textOf(block), () => {
             button.classList.add('active');
             setTimeout(() => button.classList.remove('active'), 2000);
         });
