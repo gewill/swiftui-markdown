@@ -94,11 +94,13 @@ const sanitizeMarkdown = (() => {
     }
 
     /// Parses into an inert template: nothing loads or runs before the fragment
-    /// is inserted, and by then it only holds what is allowed.
-    return (html, { allowsRemoteImages = false } = {}) => {
+    /// is inserted, and by then it only holds what is allowed. `inspect` sees it
+    /// before anything has been taken apart.
+    return (html, { allowsRemoteImages = false, inspect } = {}) => {
         const template = document.createElement('template');
         template.innerHTML = html;
         unwrapForms(template.content);
+        inspect?.(template.content);
         for (const element of template.content.querySelectorAll(droppedTags.replace(/ /g, ','))) element.remove();
 
         for (const element of template.content.querySelectorAll('*')) {
@@ -110,7 +112,7 @@ const sanitizeMarkdown = (() => {
                 element.replaceWith(blockedMedia(element));
             } else if (!allowedTags.has(tag)) {
                 element.replaceWith(...element.childNodes);
-            } else if (tag === 'input' && element.getAttribute('type') !== 'checkbox') {
+            } else if (tag === 'input' && element.type !== 'checkbox') {
                 element.remove();
             } else if (tag === 'img') {
                 const url = parseURL(element.getAttribute('src'));

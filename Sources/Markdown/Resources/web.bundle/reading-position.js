@@ -1,4 +1,5 @@
-// Keep the passage being read when WKWebView reflows for a new viewport.
+// Keep the passage being read when WKWebView reflows for a new viewport, or when
+// a picture or a font arrives long after the text around it.
 // All state stays in this document; no Markdown text leaves the web view.
 (() => {
     const root = document.getElementById('__markdown_preview__');
@@ -10,8 +11,8 @@
     let height = window.innerHeight;
     let frame = 0;
     let restoring = false;
-    // A font on its way moves the text before anyone hears that it is there.
-    let loadingFonts = false;
+    // How tall the text was when the anchor was taken.
+    let contentHeight = 0;
 
     const viewportChanged = () => width !== window.innerWidth || height !== window.innerHeight;
 
@@ -35,16 +36,46 @@
         return low;
     }
 
-    function capture() {
-        if (restoring || loadingFonts || viewportChanged() || height <= 0) return;
+    const hasSize = rect => rect.height > 0 && rect.width > 0;
+
+    function boxOf({ node, offset }) {
+        if (node.nodeType !== Node.TEXT_NODE) return node.getBoundingClientRect();
+        const range = document.createRange();
+        range.setStart(node, offset);
+        range.setEnd(node, offset + 1);
+        return range.getBoundingClientRect();
+    }
+
+    /// What is at the top of the viewport within a block that begins above it: a
+    /// character, or a picture. The block itself would not do. It also grows
+    /// when something changes further down in it.
+    function placeWithin(element, rect) {
+        const caret = document.caretRangeFromPoint(Math.min(window.innerWidth - 1, Math.max(1, rect.left + 2)), 1);
+        if (!caret || !element.contains(caret.startContainer)) return null;
+        let { startContainer: node, startOffset: offset } = caret;
+        if (node.nodeType !== Node.TEXT_NODE) {
+            node = node.childNodes[offset] || node.childNodes[offset - 1];
+            offset = 0;
+            if (!node || (node.nodeType !== Node.TEXT_NODE && node.nodeType !== Node.ELEMENT_NODE)) return null;
+        }
+        const end = node.nodeType === Node.TEXT_NODE ? Math.min(node.length, offset + 20) : offset + 1;
+        for (; offset < end; offset += 1) {
+            const box = boxOf({ node, offset });
+            // Spaces that are not shown have no box.
+            if (hasSize(box)) return box.top < height && box.bottom > -height ? { node, offset, box } : null;
+        }
+        return null;
+    }
+
+    /// Remembers the passage that is being read.
+    function take() {
+        contentHeight = root.offsetHeight;
+        anchor = null;
+        // At the top there is nothing to return to.
+        if (height <= 0 || window.scrollY <= 0) return;
         // Prefer the first complete block near the top. Otherwise retain the
         // position within a paragraph/code block taller than the viewport.
         let item = null;
-        // At the top there is nothing to return to.
-        if (window.scrollY <= 0) {
-            anchor = null;
-            return;
-        }
         for (let index = firstVisibleBlock(); index < blocks.length; index += 1) {
             const element = blocks[index];
             const rect = element.getBoundingClientRect();
@@ -56,20 +87,32 @@
                 break;
             }
         }
-        anchor = item ? {
-            element: item.element,
-            fraction: Math.max(0, -item.rect.top / item.rect.height),
-            viewportFraction: Math.max(0, item.rect.top / height)
-        } : null;
+        if (!item) return;
+        const { node, offset, box } = (item.rect.top < 0 && placeWithin(item.element, item.rect)) ||
+            { node: item.element, offset: 0, box: item.rect };
+        anchor = {
+            node,
+            offset,
+            scrollY: window.scrollY,
+            fraction: Math.max(0, -box.top / box.height),
+            viewportFraction: Math.max(0, box.top / height)
+        };
     }
 
-    function restore() {
+    function capture() {
+        if (restoring || viewportChanged()) return;
+        if (root.offsetHeight !== contentHeight) returnToAnchor(true);
+        take();
+    }
+
+    /// `isScrolled` if the reader may have moved on since the anchor was taken.
+    function returnToAnchor(isScrolled) {
         // An editor next to the preview decides, if there is one.
         if (markdownScrollSync.follow()) return;
-        if (!anchor || !anchor.element.isConnected) return;
-        const rect = anchor.element.getBoundingClientRect();
-        const offset = anchor.viewportFraction * window.innerHeight;
-        const distance = rect.top + anchor.fraction * rect.height - offset;
+        if (!anchor || !anchor.node.isConnected) return;
+        const box = boxOf(anchor);
+        let distance = box.top + anchor.fraction * box.height - anchor.viewportFraction * window.innerHeight;
+        if (isScrolled) distance += window.scrollY - anchor.scrollY;
         // Scrolling to the same place would still stop a page that is coasting.
         if (Math.abs(distance) >= 0.5) window.scrollTo(window.scrollX, window.scrollY + distance);
         markdownScrollSync.expectScroll();
@@ -81,15 +124,15 @@
         restoring = true;
         width = window.innerWidth;
         height = window.innerHeight;
-        restore();
+        returnToAnchor();
         // WebKit may finish its own offset adjustment after dispatching resize.
         // Retain the same anchor through that layout, then resume normal reading.
         frame = requestAnimationFrame(() => {
-            restore();
+            returnToAnchor();
             frame = requestAnimationFrame(() => {
-                restore();
+                returnToAnchor();
                 restoring = false;
-                capture();
+                take();
             });
         });
     }
@@ -99,8 +142,8 @@
     window.keepReadingPosition = change => {
         capture();
         change();
-        // At the top there is nothing to return to, unless an editor is ahead.
-        if (!markdownScrollSync.follow() && window.scrollY > 0) restore();
+        returnToAnchor();
+        if (!restoring) take();
     };
 
     window.addEventListener('scroll', () => {
@@ -110,37 +153,27 @@
     }, { passive: true });
     window.addEventListener('resize', resize);
 
-    // A picture or a font may arrive long after the text around it.
-    function contentLoaded() {
-        if (!restoring && !viewportChanged()) restore();
-    }
-    root.addEventListener('load', contentLoaded, true);
-    root.addEventListener('error', contentLoaded, true);
-    // Without a reference WebKit forgets the set, listeners and all.
-    const { fonts } = document;
-    fonts.addEventListener('loading', () => {
-        loadingFonts = true;
-        fonts.ready.then(() => {
-            if (!loadingFonts) return;
-            loadingFonts = false;
-            contentLoaded();
-        });
-    });
+    // Runs before what has changed is drawn.
+    new ResizeObserver(capture).observe(root);
 
-    // A new gesture takes precedence over an in-flight resize correction.
+    /// Starts over from what is on the screen.
     function resumeReading() {
         cancelAnimationFrame(frame);
         restoring = false;
-        loadingFonts = false;
         width = window.innerWidth;
         height = window.innerHeight;
-        capture();
+        take();
     }
-    window.addEventListener('touchstart', resumeReading, { passive: true });
-    window.addEventListener('wheel', resumeReading, { passive: true });
+
+    // A new gesture takes precedence over an in-flight resize correction.
+    function gestureBegan() {
+        if (restoring || viewportChanged()) resumeReading();
+    }
+    window.addEventListener('touchstart', gestureBegan, { passive: true });
+    window.addEventListener('wheel', gestureBegan, { passive: true });
     window.addEventListener('keydown', event => {
         if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
-            resumeReading();
+            gestureBegan();
         }
     });
 
@@ -154,18 +187,13 @@
             .filter(element => !element.parentElement.closest('pre,li,table') && (!/^d/i.test(element.localName) || hasOwnText(element)));
     }
 
-    // Opening a <details> moves everything below it. The event does not bubble.
-    root.addEventListener('toggle', () => {
+    // Rendering replaces the document's blocks. Never apply an old anchor
+    // to different content, even if the new text has the same headings.
+    function contentChanged() {
         collectBlocks();
         resumeReading();
-    }, true);
-
-    new MutationObserver(() => {
-        // Rendering replaces the document's blocks. Never apply an old anchor
-        // to different content, even if the new text has the same headings.
-        collectBlocks();
-        anchor = null;
-        resumeReading();
-        frame = requestAnimationFrame(capture);
-    }).observe(root, { childList: true });
+    }
+    new MutationObserver(contentChanged).observe(root, { childList: true });
+    // Opening a <details> moves everything below it, which is what was asked for.
+    new MutationObserver(contentChanged).observe(root, { attributeFilter: ['open'], subtree: true });
 })();

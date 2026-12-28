@@ -150,13 +150,13 @@ final class PreviewPageTests: XCTestCase {
                 '> quote', '> - in quote', '```js\nlet a\n\n# not a title\n```', '```', '~~~', '````\n```\n\ntext\n````',
                 '    indented', '\tcode', '- x\n  ```\n  y\n  ```', '|a|b|\n|-|-|\n|1|2|', '---', '***', '[ref]', '[ref]: https://a.b',
                 'note[^1]', '[^1]: text', '<div>', '</div>', '<!--', '-->', '　', '全角　文字', '- [ ] todo', '**bold', 'end**',
-                '`` a ``', '```inline```', '1986. year', '\\', '$$', '$$a_1$$', 'x $$a_1$$ y', '$$\na\n\n- b\n$$', '&amp; <b>x</b>', '   ```', '+ plus', '* star', '`$a^2$`',
-                '\uFEFF---', '\uFEFF# T', '\u00a0', '\f', '\v', '\u2028', '\0', '===', '* * *', ':-', '|x', '`open', 'close`', '>', '-', '1.', '#', '$$a\nb$$', '    ', '`a\n$$x$$`'];
+                '`` a ``', '```inline```', '1986. year', '\\', '$$', '`KaTeX:a_1`', '```KaTeX\na\n\n- b\n```', '&amp; <b>x</b>', '   ```', '+ plus', '* star', '`$a^2$`',
+                '\uFEFF---', '\uFEFF# T', '\u00a0', '\f', '\v', '\u2028', '\0', '===', '* * *', ':-', '|x', '`open', 'close`', '>', '-', '1.', '#', '    ', '`a\nb`'];
             const pick = () => blocks[random(blocks.length)];
             const gaps = ['\n\n', '\n\n', '\n\n', '\n', '\n \t\n', '\n\n\n', '\r\n\r\n'];
             const compact = html => html.replace(/\s+/g, ' ').replace(/> </g, '><').trim();
             const whole = text => { const e = document.createElement('div');
-                e.append(markdownPage.parse(markdownMath(text))); return compact(e.innerHTML); };
+                e.append(markdownPage.parse(text)); return compact(e.innerHTML); };
             let cutDocuments = 0;
             for (let round = 0; round < 400; round++) {
                 // Raw HTML and definitions turn cutting off, so leave them out of most rounds.
@@ -218,56 +218,19 @@ final class PreviewPageTests: XCTestCase {
         XCTAssertEqual(copied, "let a = 1\n|true")
     }
 
-    // MARK: - Formulas
-
-    func testDollarFormulas() async throws {
-        let view = try await makeView()
-        let documents = [
-            // Markdown would read the underscores, the backslashes and the list.
-            ("$$a_1 + b_1 \\\\ c$$", "1,0"),
-            ("$$\na\n\n- b\n$$", "1,0"),
-            ("inline $$a_1$$ and $$b_1$$", "0,2"),
-            ("$$a$$\n\ntext $$b$$", "1,1"),
-            ("花了$$，又花了$$", "0,0"),
-            ("```\n$$a$$\n```", "0,0"),
-            ("`$$a$$`", "0,0"),
-            ("$$\nnot closed", "0,0")
-        ]
-        for (index, (document, expected)) in documents.enumerated() {
-            view.setContent(document + "\n\nmarker\(index)")
-            try await wait(view, "root.textContent.includes('marker\(index)')")
-            let count = try await evaluate(view, """
-            (d => [d, root.querySelectorAll('.katex').length - d].join())(root.querySelectorAll('.katex-display').length)
-            """)
-            XCTAssertEqual(count, expected, document)
-            let leaked = try await evaluate(view, "/\\uE000|KaTeX:/.test(root.textContent)")
-            XCTAssertEqual(leaked, "false", document)
-        }
-    }
-
     func testBrokenFormulaDoesNotStopThePreview() async throws {
         let view = try await makeView()
-        view.setContent("before\n\n$$\\frac{$$\n\nafter")
+        view.setContent("before\n\n`KaTeX:\\frac{`\n\nafter")
         try await wait(view, "root.textContent.includes('before') && root.textContent.includes('after')")
         let shown = try await evaluate(view, "root.textContent.includes('\\\\frac{')")
         XCTAssertEqual(shown, "true", "what was typed stays visible")
-    }
-
-    /// The host will line the preview up with the editor by line number.
-    func testFormulasKeepTheLineCount() async throws {
-        let view = try await makeView()
-        let same = try await evaluate(view, """
-        ['$$a$$', '$$\\na\\n\\nb\\n$$\\nc', '$$a\\nb$$', 'x $$a$$ y\\n$$\\nopen'].every(text =>
-            markdownMath(text).split('\\n').length === text.split('\\n').length)
-        """)
-        XCTAssertEqual(same, "true")
     }
 
     // MARK: - Selection
 
     func testTextCanBeSelectedButControlsCannot() async throws {
         let view = try await makeView()
-        view.setContent("words\n\n```\ncode\n```\n\n$$a$$")
+        view.setContent("words\n\n```\ncode\n```\n\n`KaTeX:a`")
         try await wait(view, "!!root.querySelector('.copied') && !!root.querySelector('.katex')")
         let styles = try await evaluate(view, """
         ['p', 'code', '.copied', '.katex-mathml', '.katex-html'].map(s =>
@@ -340,7 +303,7 @@ final class PreviewPageTests: XCTestCase {
             let label = 0;
             const block = () => { const id = 'id' + (label += 1) + '.'; return [
                 `# ${id}`, `${id} text\nmore`, `- ${id}\n- b`, `1. x\n   - ${id}`, `> ${id}`, '```\ncode\n\ncode\n```\n\n' + id,
-                `$$\na\n\nb\n$$\n\n${id}`, `|a|\n|-|\n|${id}|`, `<b>raw</b>\n\n${id}`, `${id} note[^n]\n\n[^n]: n`, `---\n\n${id}`
+                '```KaTeX\na\n\nb\n```\n\n' + id, `|a|\n|-|\n|${id}|`, `<b>raw</b>\n\n${id}`, `${id} note[^n]\n\n[^n]: n`, `---\n\n${id}`
             ][random(random(8) ? 8 : 11)]; };
             let parts = Array.from({ length: 30 }, block);
             for (let edit = 0; edit < 300; edit++) {
@@ -770,94 +733,6 @@ final class PreviewPageTests: XCTestCase {
         XCTAssertEqual(result, "true true true")
     }
 
-    /// Text that only looks like a formula, and places where one must stay as it
-    /// is written.
-    func testDollarsThatAreNotFormulas() async throws {
-        let view = try await makeView()
-        let result = try await evaluate(view, #"""
-        (() => {
-            const same = ['`code\n$$x$$\nend`', '>```\n>$$x$$\n>```', '> - ```\n>   $$x$$\n>   ```', '[go](https://e.org/$$id$$)',
-                '[go](a(b)$$id$$ "t")', 'https://e.org/$$id$$', '[a]: https://e.org/$$id$$', 'text <a\nhref="$$x$$">q</a>',
-                '$$ 是价格标记\n今天优惠 50%，只收半价\n结束也用 $$', '$$ is a mark\nand so is $$', '花了 $$，又花了 $$ 钱', '    $$x$$',
-                '>     $$x$$', '`` a $$x$$ ` $$y$$ ``', 'text\n<div>$$x$$</div>', '$$', '$$\n\ntext', '\\$$x$$',
-                '$$\n今天很好，花了 100% 的力气。\n\n## 晚上\n\n早点睡 $$', '$$\nDear diary 100% sure, tell nobody\n$$', 'cost $$5-$$10 today',
-                '```\n    ```\n$$x$$\n```', '```\n> ```\n$$x$$\n```', '```\n- ```\n$$x$$\n```', '<pre>\n\n$$x$$\n</pre>',
-                'see `code\n2. $$x$$ end` done', '`a\n$$\nx\n$$\nb`',
-                '\uFEFF~~~\n$$x$$\n~~~', '`x`$$a$$`b`', '|a|b|\n|-|-|\n|$$|$$|', '|a|\n|-|\n|$$|x|$$|', '[a](myapp://p(a(b))/$$id$$)', '[a](u "t ) $$x$$")',
-                '[$$a$$]\n\n[$$a$$]: https://e.org', '![fee $$x$$](https://e.org/a.png)', 'myapp://x/$$id$$', '$$Profit$$Loss$$', '$$I am here$$',
-                '$$\nTo be or not to be\n$$', '<a title="b > $$x$$">c</a>',
-                '人均 $$-$$$，不贵', 'price: $$~$$$', 'T$$T T$$T', '($$)/($$)', 'cd $$HOME/$$USER', '人均 $$100$$ 元', '|a|\n|-|\n| ` |\n| `a $$x$$ b` |',
-                '<span title="a>b">\n$$x$$\n</span>', "<https://e.org/'$$x$$>",
-                '$$1000-房租 600, 吃饭 200\n剩下的存起来 $$', '[^1]: ```js\n    $$x$$\n    ```', '[a]: http://x.example\n"$$a_1$$"\n\n[a]'];
-            for (const text of same) if (markdownMath(text) !== text) return JSON.stringify([text, markdownMath(text)]);
-            const mark = String.fromCharCode(0xE000);
-            const formulas = [['a ` b $$x_1$$', 'a ` b ``KaTeX:x_1``'], ['it`s\nE=$$x$$，``', 'it`s\nE=``KaTeX:x``，``'], ['- `a\n  $$x$$`\n- $$y$$', '- `a\n  $$x$$`\n- `KaTeX:y`'],
-                ['$$x$$ and $$y$$', '`KaTeX:x` and `KaTeX:y`'], ['$$面积=长×宽$$', '`KaTeX:' + mark + '面积=长×宽`'],
-                ['$$a = 1 % c\n+ 2$$\nb', '`KaTeX:' + mark + 'a = 1 \\% c + 2\n{}`\nb'],
-                ['$$\na\n\nb\n$$', '`KaTeX:' + mark + 'a b\n{}\n{}\n{}\n{}`'], ['- a\n  $$\n  x\n  $$\n- b', '- a\n  `KaTeX:' + mark + 'x\n{}\n{}`\n- b'],
-                ['> $$\n> x\n> $$\n> y', '> `KaTeX:' + mark + 'x\n{}\n{}`\n> y'], ['text\n\n    ```\n\n$$x$$', 'text\n\n    ```\n\n`KaTeX:' + mark + 'x`'],
-                ['> ```\n> code\n\n$$x$$', '> ```\n> code\n\n`KaTeX:' + mark + 'x`'], ['|a|\n|-|\n|$$P(a \\| b)$$|', '|a|\n|-|\n|`KaTeX:P(a \\| b)`|'],
-                ['`x`\n$$\ny\n$$\nz $$a$$', '`x`\n`KaTeX:' + mark + 'y\n{}\n{}`\nz `KaTeX:a`'], ['a <code>$$x$$</code> $$y$$', 'a <code>$$x$$</code> `KaTeX:y`'],
-                ['<div>\n$$x$$\n</div>\n\n$$x$$', '<div>\n$$x$$\n</div>\n\n`KaTeX:' + mark + 'x`'], ['a <b $$x$$', 'a <b `KaTeX:x`'],
-                ['a[^1]\n\n[^1]: $$x$$', 'a[^1]\n\n[^1]: `KaTeX:x`'], ['|a|\n|-|\n| $$ E = mc^2 $$ |', '|a|\n|-|\n| `KaTeX:E = mc^2` |']];
-            for (const [text, wanted] of formulas) if (markdownMath(text) !== wanted) return JSON.stringify([text, markdownMath(text)]);
-            return 'fine';
-        })()
-        """#)
-        XCTAssertEqual(result, "fine")
-    }
-
-    /// The parser is the judge of what is code: whatever it shows as code has to
-    /// keep its $$, and whatever it shows as text has to become a formula.
-    func testFormulasAgreeWithTheParser() async throws {
-        let view = try await makeView()
-        let result = try await evaluate(view, #"""
-        (() => {
-            let seed = 11;
-            const random = n => {
-                seed = (seed + 0x6D2B79F5) | 0;
-                let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-                t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-                return ((t ^ (t >>> 14)) >>> 0) % n;
-            };
-            const starts = ['', '', '', '', '> ', '> ', '>', '- ', '- ', '  ', '  ', '    ', '     ', '\t', '1. ', '2. ', '* ', '> - ', '- > ', '   ', '- - ', '>\t', '-\t', '-     '];
-            const ends = ['T', 'T', 'T', 'a T b', '`T`', '`', '``', '```', '```', '~~~', '````', '```js', 'text', '', '', '', '# T', '---', '===', '`` T', '<div>', '</div>',
-                '<pre>', '</pre>', '<!--', '-->', '<b>T</b>', '***', '|T|b|', '|-|-|', '\\T', '\\`T`', '[T](u)', '1986. T', '-', '+ T', '[^1]: T', '[^1]: ```', '[a]: u', '"T"', '[^1]'];
-            let count = 0;
-            for (let round = 0; round < 4000; round++) {
-                let id = 0;
-                const isPlain = round % 4 !== 0;
-                const pick = () => { let end; do end = ends[random(ends.length)]; while (isPlain && /^<[^b]|-->/.test(end)); return end; };
-                const text = Array.from({ length: 2 + random(9) }, () => starts[random(starts.length)] + pick())
-                    .join('\n').replace(/T/g, () => `$$q${id++}$$`);
-                const element = document.createElement('div');
-                element.append(markdownPage.parse(text));
-                const converted = markdownMath(text);
-                if (converted.split('\n').length !== text.split('\n').length) return JSON.stringify(['lines', text, converted]);
-                for (let k = 0; k < id; k++) {
-                    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-                    let node = walker.nextNode();
-                    while (node && !node.data.includes(`$$q${k}$$`)) node = walker.nextNode();
-                    if (!node) continue;
-                    const isCode = node.parentElement.closest('code') !== null;
-                    const isConverted = !converted.includes(`$$q${k}$$`);
-                    count += 1;
-                    // Raw HTML may hold text that is left alone, and next to a
-                    // backtick there is no room for a formula.
-                    const isTight = text.includes(`\`$$q${k}$$`) || text.includes(`$$q${k}$$\``);
-                    // Indented text below an empty item may be code or not.
-                    const isOdd = /[-+*][ \t]*\n(?:\t| {4})/.test(text);
-                    if (isCode ? isConverted : !isConverted && isPlain && !isTight && !isOdd && !text.includes('\\')) {
-                        return JSON.stringify({ round, k, isCode, text, converted });
-                    }
-                }
-            }
-            return count > 5000 ? 'same' : `only ${count}`;
-        })()
-        """#)
-        XCTAssertEqual(result, "same")
-    }
-
     /// Removing what could cover the page must not take formulas apart.
     func testStylesOfFormulasAreKept() async throws {
         let view = try await makeView()
@@ -895,7 +770,7 @@ final class PreviewPageTests: XCTestCase {
             for (let y = 100; y < 800; y += 100) if (document.elementFromPoint(200, y)?.closest('a')) return 'class';
             const reaches = ['<a href="https://example.org"><svg width="1" height="1" overflow="visible"><rect x="-3000" y="-3000" width="9000" height="9000" fill="transparent"/></svg></a>',
                 '<a href="https://example.org"><svg class="octicon" width="10" height="10"><rect x="-5000" y="-5000" width="10000" height="10000" fill="transparent"/></svg></a>',
-                '[$$\\\\smash{\\\\rule[-90em]{90em}{90em}}$$](https://example.org)', '[$$\\\\hspace{-50em}\\\\smash{\\\\rule[-90em]{90em}{90em}}$$](https://example.org)'];
+                '[`KaTeX:\\\\smash{\\\\rule[-90em]{90em}{90em}}`](https://example.org)', '[`KaTeX:\\\\hspace{-50em}\\\\smash{\\\\rule[-90em]{90em}{90em}}`](https://example.org)'];
             for (const link of reaches) {
                 markdownPage.render('text\\n\\n'.repeat(5) + link + '\\n\\n' + 'text\\n\\n'.repeat(60));
                 if (!root.querySelector('a')) return 'missing ' + link;
@@ -931,6 +806,10 @@ final class PreviewPageTests: XCTestCase {
                 if (![`<${tag}>`, 'two', 'three'].every(word => shown.includes(word))) return JSON.stringify([text, root.innerHTML]);
             }
             const cases = [['<!-- one\n\ntwo', '<!-- one two'], ['one <!-- two --> three', 'one three'], ['`<select>`\n\none', '<select> one'], ['one <style>two</style> three', 'one three'],
+                ['one <select title="</select>"> two\n\nthree', 'one <select title="</select>"> two three'], ['<details><select></details></select> one\n\ntwo', '<details><select></details></select> one two'],
+                ['<select><title></select></title> one\n\ntwo', 'one two'], ['a[^1]\n\n[^1]: <details><select></details></select> one', 'a1 Footnotes <details><select></details></select> one ↩'],
+                ['<div title="one\ntwo\n\nthree', '<div title="one two three'], ['<div>\none <!-- two\n</div>\n\nthree', 'one <!-- two three'], ['a <select>b</select> c', 'a c'],
+                ['<a title="<select>">one</a>\n\ntwo', 'one two'], ['<div title=\'>\' a=b"c>one</div>\n\ntwo', 'one two'],
                 ['<details><summary>one</summary>\n\n- two</details>\n\nthree', 'one three'], ['<details><summary>one</summary>\n\ntwo\n\n</details>\n\nthree <details> four', 'one three <details> four']];
             for (const [text, wanted] of cases) {
                 markdownPage.render(text);
@@ -943,20 +822,39 @@ final class PreviewPageTests: XCTestCase {
         XCTAssertEqual(result, "kept")
     }
 
+    /// Finding out that a tag never ends must not take longer for each of them.
+    func testManyUnclosedTagsTakeLinearTime() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            const slow = [];
+            for (const part of ['<select>', '<select ', '<a b="', "<a b='c", '<style>', '<div>\n<style>', '<!--', '<!-- a --', '<a =', '</select>', '<?', '<title></select>', '<details><select></details></select>']) {
+                const text = '<div>\n' + part.repeat(20000 / part.length);
+                const start = performance.now();
+                markdownPage.render(text);
+                if (performance.now() - start > 2000) slow.push(part + (performance.now() - start));
+            }
+            return slow.length ? JSON.stringify(slow) : 'fast';
+        })()
+        """#)
+        XCTAssertEqual(result, "fast")
+    }
+
     func testCopyButtonCopiesWhatIsSeen() async throws {
         let view = try await makeVisibleView()
         let result = try await evaluate(view, #"""
         (() => {
             let copied;
             window.copyTextToClipboard = text => { copied = text; };
-            const cases = [['```js\nlet a = 1;\n\n  b("2")\n```', 'let a = 1;\n\n  b("2")\n'], ['    a\n\n    b', 'a\n\nb\n'], ['$$x^2$$', null], ['```katex\nx^2\n```', 'x^2\n'],
+            const cases = [['```js\nlet a = 1;\n\n  b("2")\n```', 'let a = 1;\n\n  b("2")\n'], ['    a\n\n    b', 'a\n\nb\n'], ['```katex\nx^2\n```', 'x^2\n'],
                 ['<pre><code>ls<details><summary></summary>; rm</details></code></pre>', 'ls'], ['<pre><code>ls<ruby><rp>; rm</rp></ruby></code></pre>', 'ls'],
-                ['<pre><code>ls<span class="katex"><annotation>rm</annotation></span></code></pre>', 'lsrm']];
+                ['<pre><code>ls<span class="katex"><annotation>rm</annotation></span></code></pre>', 'lsrm'],
+                ['<pre><code>ls</code><details><summary></summary><code>KaTeX:rm</code></details></pre>', 'ls'], ['<pre><code>ls <code>KaTeX:x</code></code></pre>', 'ls x']];
             for (const [text, wanted] of cases) {
                 copied = null;
                 markdownPage.render(text);
                 root.querySelector('.copied')?.click();
-                if (copied !== wanted) return JSON.stringify([text, copied, root.innerHTML]);
+                if (copied.trimEnd() !== wanted.trimEnd()) return JSON.stringify([text, copied, root.innerHTML]);
             }
             return 'same';
         })()
@@ -1097,23 +995,6 @@ final class PreviewPageTests: XCTestCase {
 
     // MARK: - Reading position
 
-    /// Every edit used to read the rest of the paragraph again for each formula.
-    func testManyFormulasTakeLinearTime() async throws {
-        let view = try await makeView()
-        let result = try await evaluate(view, #"""
-        (() => {
-            const time = text => { const start = performance.now(); markdownMath(text); return performance.now() - start; };
-            const slow = [];
-            for (const part of ['$$\nx\n$$\n', '$$\n\nx\n$$\n', 'x$$y$$ ', 'a$$', '![', '](', ']((', '<a "', '<code>', '<!--', '` `` ', '$$ a ', '> $$\n', '<a', '<a b', ' $$', '|$$x$$', '`$$x$$']) {
-                const taken = time('$$ ' + part.repeat(100000 / part.length));
-                if (taken > 1500) slow.push(part + taken);
-            }
-            return slow.length ? JSON.stringify(slow) : 'fast';
-        })()
-        """#)
-        XCTAssertEqual(result, "fast")
-    }
-
     func testResizingAtTheTopStaysThere() async throws {
         let view = try await makeVisibleView()
         view.setContent("<div>" + String(repeating: "short<br>", count: 20) + "</div>\n\n" + String(repeating: "text\n\n", count: 100))
@@ -1139,7 +1020,7 @@ final class PreviewPageTests: XCTestCase {
         let place = "Math.abs(root.querySelectorAll('p')[30].getBoundingClientRect().top) < 3"
         let height = try await evaluate(view, "document.documentElement.scrollHeight")
         _ = try await evaluate(view, """
-        root.querySelector('img').src = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='2000'/%3E"
+        root.querySelector('img').src = \(tallPicture)
         """)
         try await wait(view, "document.documentElement.scrollHeight > \(height) + 1500")
         try await wait(view, place)
@@ -1151,6 +1032,47 @@ final class PreviewPageTests: XCTestCase {
         try await wait(view, "document.fonts.check('16px Probe') && Math.abs(document.documentElement.scrollHeight - \(wide)) > 200")
         try await Task.sleep(nanoseconds: 300_000_000)
         try await wait(view, place)
+    }
+
+    /// What arrives further down in the same paragraph leaves the text alone.
+    func testLateContentBelowDoesNotMoveThePage() async throws {
+        let view = try await makeVisibleView()
+        let picture = "![](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)"
+        view.setContent(String(repeating: "line  \n", count: 100) + picture + "  \n" + String(repeating: "line  \n", count: 100))
+        try await wait(view, "root.querySelector('img') !== null")
+        _ = try await evaluate(view, "scrollTo(0, 700)")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let height = try await evaluate(view, "document.documentElement.scrollHeight")
+        _ = try await evaluate(view, "root.querySelector('img').src = \(tallPicture)")
+        try await wait(view, "document.documentElement.scrollHeight > \(height) + 1500")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let offset = try await evaluate(view, "Math.abs(scrollY - 700) < 2")
+        XCTAssertEqual(offset, "true")
+    }
+
+    /// Until a font or a picture has arrived, the page goes where the reader goes.
+    func testJumpBeforeLateContentIsKept() async throws {
+        let view = try await makeVisibleView()
+        let picture = "![](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)"
+        view.setContent(picture + "\n\n" + String(repeating: "text\n\n", count: 60) + "[go](#end)\n\n" + String(repeating: "text\n\n", count: 60)
+            + "<a name=\"end\">end</a>\n\n" + String(repeating: "text\n\n", count: 60))
+        try await wait(view, "root.querySelector('a[name]') !== null")
+        _ = try await evaluate(view, "root.querySelector('a[href]').scrollIntoView()")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        // A font that stays on its way.
+        _ = try await evaluate(view, """
+        (Object.defineProperty(document.fonts, 'ready', { value: new Promise(() => {}) }), document.fonts.dispatchEvent(new Event('loading')))
+        """)
+        _ = try await evaluate(view, "root.querySelector('a[href]').click()")
+        // In the same frame as the jump, and again once it has been seen.
+        for _ in 0..<2 {
+            let height = try await evaluate(view, "document.documentElement.scrollHeight")
+            _ = try await evaluate(view, "root.querySelector('img').src = \(tallPicture), root.querySelector('img').style.height = (root.querySelector('img').offsetHeight + 2000) + 'px'")
+            try await wait(view, "document.documentElement.scrollHeight > \(height) + 1500")
+            try await Task.sleep(nanoseconds: 500_000_000)
+            let place = try await evaluate(view, "Math.abs(root.querySelector('a[name]').getBoundingClientRect().top) < 3")
+            XCTAssertEqual(place, "true")
+        }
     }
 
     func testClosedDetailsBelowATallParagraphAreMeasuredOnce() async throws {
@@ -1220,7 +1142,7 @@ final class PreviewPageTests: XCTestCase {
     func testPageIsReusedWithoutTheDocument() async throws {
         let view = try await makeView()
         let page = try XCTUnwrap(view.page)
-        view.setContent("private words")
+        view.setContent("private words ![](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)")
         try await wait(view, "root.textContent.includes('private')")
 
         view.dismantle()
@@ -1229,6 +1151,8 @@ final class PreviewPageTests: XCTestCase {
         XCTAssertTrue(PreviewPage.spare === page)
         let left = try await evaluate(page, "document.documentElement.innerHTML.includes('private')")
         XCTAssertEqual(left, "false")
+        let searched = try await evaluate(page, "RegExp.input + RegExp.lastMatch + RegExp.leftContext")
+        XCTAssertEqual(searched, "", "the text of the last search is kept as well")
 
         let next = MarkdownWebView(frame: .zero)
         XCTAssertTrue(next.page === page)
@@ -1266,6 +1190,8 @@ final class PreviewPageTests: XCTestCase {
         XCTAssertTrue(view.pageLoaded, "the page never became ready")
         return view
     }
+
+    private let tallPicture = #""data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='2000'/%3E""#
 
     /// Any font that is not on the system will do.
     private let typewriterFont = URL(

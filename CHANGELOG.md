@@ -44,8 +44,6 @@ adds on top of that baseline.
 - `MarkdownScrollProxy` and `markdownScrollProxy(_:)`, which keep a preview and
   an editor at the same source line while either is scrolled, and report the
   line that is double-clicked.
-- Formulas between `$$`, in a line of text or on their own. Code is left alone,
-  and so is prose that merely mentions `$$`.
 - `MarkdownStyle.scalesWithTextSize`, which makes the text follow the reader's
   text size setting. Off by default.
 - Text in the preview can be selected and copied. Only code could be before.
