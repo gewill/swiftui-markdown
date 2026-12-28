@@ -1,5 +1,24 @@
 {
-  "extends": [
-    "config:base"
-  ]
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "forkProcessing": "enabled",
+  "automerge": false,
+  "packageRules": [
+    {
+      "matchManagers": ["npm"],
+      "matchFileNames": ["renderer/package.json"],
+      "rangeStrategy": "pin",
+      "prBodyNotes": [
+        "Follow the renderer update steps in README.md. Run `npm --prefix renderer ci --ignore-scripts`, `npm --prefix renderer run build` and `npm --prefix renderer test`. Include the rebuilt script, notices and updated versions in this PR."
+      ]
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchFileNames": ["renderer/package.json"],
+      "matchDepTypes": ["dependencies", "devDependencies"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "renderer dependencies"
+    }
+  ],
+  "lockFileMaintenance": { "enabled": true }
 }

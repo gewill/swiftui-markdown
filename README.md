@@ -5,7 +5,10 @@ SwiftUI Markdown
 [![Swift](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fgewill%2Fswiftui-markdown%2Fbadge%3Ftype%3Dswift-versions)](https://swiftpackageindex.com/gewill/swiftui-markdown)
 [![Platforms](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fgewill%2Fswiftui-markdown%2Fbadge%3Ftype%3Dplatforms)](https://swiftpackageindex.com/gewill/swiftui-markdown)
 
-Render Markdown text in SwiftUI. The preview is rendered by [`@wcj/markdown-to-html`](https://github.com/jaywcjlove/markdown-to-html), which is built on unified/remark/rehype.
+Render Markdown in SwiftUI. This fork of
+[jaywcjlove/swiftui-markdown](https://github.com/jaywcjlove/swiftui-markdown)
+ships an offline renderer built here with unified, remark and rehype.
+[See the dependency graph and update instructions.](#renderer-and-dependencies)
 
 https://github.com/user-attachments/assets/63d0cfda-68f5-4aad-8ce4-a55fcfee036a
 
@@ -248,7 +251,68 @@ Documentation, or run:
 xcodebuild docbuild -scheme Markdown -destination 'generic/platform=macOS'
 ```
 
-See [CHANGELOG.md](CHANGELOG.md) for what this fork changes on top of upstream.
+The [changelog](CHANGELOG.md) tracks changes since this fork synced with
+[upstream commit `2ce968f`](https://github.com/jaywcjlove/swiftui-markdown/commit/2ce968ffe518627dd1eb0265f3c6d68896aec193),
+which includes [v1.1.0](https://github.com/jaywcjlove/swiftui-markdown/releases/tag/v1.1.0).
+
+## Renderer and dependencies
+
+This repository maintains the [rendering pipeline](renderer/src/index.js)
+adapted from [`@wcj/markdown-to-html` 3.0.6](https://github.com/jaywcjlove/markdown-to-html/releases/tag/v3.0.6).
+We depend directly on the plugins and can update them independently.
+SwiftPM copies the prebuilt `web.bundle` into the app. Only maintainers
+rebuilding the renderer need Node.js.
+
+```mermaid
+flowchart TB
+    upstream["jaywcjlove/swiftui-markdown"] -. fork .-> swift["gewill/swiftui-markdown"]
+    swift --> page["WKWebView · main.js"]
+    source["renderer/src/index.js + package-lock.json"] -. Rollup .-> renderer
+    page -->|Markdown text| renderer
+    subgraph renderer ["markdown.min.js · unified"]
+        direction LR
+        md["remark · Parse Markdown"] --> bridge["remark-rehype · Convert the tree"]
+        bridge --> html["rehype · Produce HTML"]
+    end
+    renderer -->|HTML| clean["sanitize.js · Filter HTML and remote images"]
+    clean --> preview["Preview · Display content and sync scrolling"]
+```
+
+The [manifest](renderer/package.json) pins the modules in this table.
+The [lockfile](renderer/package-lock.json) records the complete dependency tree.
+We use individual plugins from the remark and rehype projects.
+
+| Stage | Direct dependencies |
+| --- | --- |
+| [unified](https://github.com/unifiedjs/unified) | `unified` 11.0.5, [`vfile`](https://github.com/vfile/vfile) 6.0.3 |
+| [remark](https://github.com/remarkjs/remark) | [`remark-parse`](https://github.com/remarkjs/remark/tree/main/packages/remark-parse) 11.0.0, [`remark-gfm`](https://github.com/remarkjs/remark-gfm) 4.0.1 |
+| Tree conversion | [`remark-rehype`](https://github.com/remarkjs/remark-rehype) 11.1.2 |
+| [rehype](https://github.com/rehypejs/rehype) | [`rehype-raw`](https://github.com/rehypejs/rehype-raw) 7.0.0, [`rehype-attr`](https://github.com/jaywcjlove/rehype-attr) 4.1.1, [`rehype-stringify`](https://github.com/rehypejs/rehype/tree/main/packages/rehype-stringify) 10.0.1 |
+| HTML plugins | [`rehype-ignore`](https://github.com/jaywcjlove/rehype-ignore) 2.0.3, [`rehype-rewrite`](https://github.com/jaywcjlove/rehype-rewrite) 4.0.4, [`rehype-video`](https://github.com/jaywcjlove/rehype-video) 2.3.1 |
+| Code and math | [`rehype-prism-plus`](https://github.com/timlrx/rehype-prism-plus) 2.0.0, [`rehype-katex`](https://github.com/remarkjs/remark-math/tree/main/packages/rehype-katex) 7.0.1 |
+
+### Updating the renderer
+
+[Renovate](renovate.json) is configured to propose dependency and lockfile
+updates without merging them. Enable the [Renovate GitHub App](https://github.com/apps/renovate)
+for this fork to receive PRs. Review the releases and rebuild on the update
+branch using the [pinned Node.js version](renderer/.node-version). From the
+repository root, run
+
+```sh
+npm --prefix renderer ci --ignore-scripts
+npm --prefix renderer run build
+npm --prefix renderer run check
+npm --prefix renderer test
+swift test --filter PreviewPageTests
+```
+
+Update this table when a direct dependency changes. Include the manifest,
+lockfile, [bundle](Sources/Markdown/Resources/web.bundle/markdown.min.js) and
+[notices](Sources/Markdown/Resources/web.bundle/markdown.NOTICES.txt) in the
+same change. [CI](.github/workflows/test.yml) checks the generated files and
+rendering snapshots. See the [maintainer guide](renderer/README.md) for
+comparisons with a previous release and the two compatibility pins.
 
 ## Configure
 

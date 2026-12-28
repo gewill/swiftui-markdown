@@ -270,7 +270,8 @@ const markdownPage = (() => {
             }
         });
     }
-    const katexOptions = { get macros() { return makeMacros(); } };
+    // Never inherit a trust setting. Each formula still gets a fresh macro budget.
+    const katexOptions = { trust: false, get macros() { return makeMacros(); } };
 
     const buttons = new WeakSet();
     const options = {

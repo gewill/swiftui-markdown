@@ -11,10 +11,9 @@ import WebKit
 
 /// A SwiftUI view that renders Markdown as a live preview.
 ///
-/// The preview runs in a web view driven by the bundled
-/// [@wcj/markdown-to-html](https://github.com/jaywcjlove/markdown-to-html)
-/// renderer, so GitHub Flavored Markdown, syntax highlighting and KaTeX all
-/// work without further setup.
+/// The preview runs in a web view. Its bundled [unified](https://github.com/unifiedjs/unified)
+/// pipeline supports GitHub Flavored Markdown, syntax highlighting and KaTeX
+/// without further setup.
 ///
 /// ```swift
 /// struct ContentView: View {

@@ -5,9 +5,8 @@ Render Markdown text in SwiftUI.
 ## Overview
 
 ``Markdown/Markdown`` is a SwiftUI view that previews Markdown. It wraps a web
-view running the bundled
-[@wcj/markdown-to-html](https://github.com/jaywcjlove/markdown-to-html)
-renderer, so GitHub Flavored Markdown, syntax highlighting and KaTeX all work
+view running this package's [unified](https://github.com/unifiedjs/unified)
+pipeline. GitHub Flavored Markdown, syntax highlighting and KaTeX work offline
 without further setup.
 
 ```swift

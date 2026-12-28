@@ -93,6 +93,13 @@ adds on top of that baseline.
   `\t` in a string literal as an escape. The README screenshot of the page is
   retaken ([#24]).
 
+### Internal
+
+- Build the offline renderer here from pinned unified, remark and rehype
+  plugins. This replaces the prebuilt `@wcj/markdown-to-html` 3.0.6 script
+  without changing the Swift API or adding a Node.js requirement for apps.
+  Renovate tracks updates and CI checks the bundle and rendering snapshots.
+
 ## [2.0.1] - 2026-09-17
 
 Fixes the box that 2.0.0 drew behind the preview, and adds documentation for

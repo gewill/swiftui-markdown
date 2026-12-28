@@ -1,0 +1,69 @@
+# Maintaining the offline renderer
+
+[The Swift package](../README.md#renderer-and-dependencies) includes a
+self-contained browser script. Its [entry point](src/index.js) was adapted
+from [@wcj/markdown-to-html 3.0.6](https://github.com/jaywcjlove/markdown-to-html/blob/v3.0.6/packages/markdown-to-html/src/index.ts)
+under the [MIT license](LICENSE). The npm project is private. The app needs
+neither npm nor a network connection to parse a document.
+
+## Review an update
+
+1. Inspect the manifest and lockfile changes. [Renovate](../renovate.json)
+   groups small direct dependency updates, keeps the two overrides separate,
+   and proposes lockfile refreshes. No update merges automatically.
+2. Follow the [rebuild steps](../README.md#updating-the-renderer) and update
+   the dependency table. The hosted bot only updates dependency files.
+   Commit both generated files with the dependency change. CI rebuilds them
+   in memory and rejects stale copies.
+3. Compare the new bundle against the base of the update branch. From the
+   repository root, substitute the intended base revision for `origin/main`
+   if needed.
+
+   ```sh
+   previous=$(mktemp)
+   git show origin/main:Sources/Markdown/Resources/web.bundle/markdown.min.js > "$previous" &&
+     RENDERER_BASELINE="$previous" npm --prefix renderer test
+   rm "$previous"
+   ```
+
+   This adds mixed documents to the fixed HTML, syntax tree and source
+   position checks. Investigate differences before changing any expected
+   digest. Confirm a deliberate output change in the iOS and macOS previews.
+4. Run `PreviewPageTests` on macOS and an iOS simulator. Check code,
+   formulas, fonts, remote images, incremental edits and scroll sync.
+   To roll back, restore the source, manifest, lockfile, notices and script
+   from the same known-good revision, then rerun the checks.
+
+## Compatibility checks
+
+- [main.js](../Sources/Markdown/Resources/web.bundle/main.js) calls
+  `markdown.default(source, options)`. It wraps the first rehype plugin
+  (Prism) for long code blocks, filters out video conversion, and reads source
+  positions before KaTeX rewrites the tree. Pass HTML through
+  [sanitize.js](../Sources/Markdown/Resources/web.bundle/sanitize.js) before
+  inserting it into the preview.
+- **hast-util-raw 9.2.1** uses parse5 8.1.1 in this lockfile.
+  [The Rollup transform](text-compat.js) preserves the previous text tokens
+  for table whitespace, highlighted lines and scroll positions. It verifies
+  the input hash and aborts on unfamiliar code. When upgrading, first try
+  removing the transform. Check unclosed tags and incremental edits as well
+  as snapshots before deciding whether to port it.
+- **KaTeX 0.16.28** matches the shipped markup and styles. Version 0.18.2
+  changes formula classes and spacing. Review CSS, fonts, sanitization and
+  inline and display formulas together when upgrading. The pin is affected
+  by [GHSA-238p-pmpm-9mq7](https://github.com/advisories/GHSA-238p-pmpm-9mq7).
+  The preview sets `trust: false`, sanitizes the result and applies a content
+  security policy. Keep tracking the advisory until the dependency is updated.
+
+[notices.js](notices.js) collects licenses from packages included by Rollup.
+Two npm archives omit their licenses. The checked-in copies come from
+[boolbase](https://github.com/fb55/boolbase/blob/5405202f5fcfbd4222e45e1cb010f40af0081247/LICENSE)
+and [rehype-katex](https://github.com/remarkjs/remark-math/blob/88a9497e1ede93b958237c85edbf5651faeca7af/license).
+Check the corresponding upstream revision when replacing either copy.
+
+## Documentation site
+
+[The site workflow](../.github/workflows/site.yml) runs [site.js](site.js)
+to render the README diagram as a static SVG and link source files to the
+published revision. These build tools stay outside the Swift package.
+The workflow publishes the site from the root of `gh-pages`.

@@ -7,6 +7,27 @@ on:
   pull_request:
 
 jobs:
+  Renderer:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: renderer
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: renderer/.node-version
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npm test
+      - name: Check the documentation diagram
+        run: node site.js
+
   Test:
     runs-on: macos-latest
     steps:

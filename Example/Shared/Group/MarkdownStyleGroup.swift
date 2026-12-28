@@ -13,7 +13,7 @@ struct MarkdownStyleGroup: View {
         .markdownStyle()
         ===
 
-        Render Markdown text in SwiftUI. The preview is rendered by [`@wcj/markdown-to-html`](https://github.com/jaywcjlove/markdown-to-html), which is built on unified/remark/rehype.
+        Render Markdown text in SwiftUI. The preview runs offline with [unified](https://github.com/unifiedjs/unified), [remark](https://github.com/remarkjs/remark) and [rehype](https://github.com/rehypejs/rehype).
         
         ## Usage
         
