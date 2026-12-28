@@ -24,15 +24,20 @@ jobs:
       - run: node renderer/site.js
 
       - name: Converts Markdown to HTML
-        uses: jaywcjlove/markdown-to-html-cli@main
+        uses: jaywcjlove/markdown-to-html-cli@44d0251d663714faf217d2dd1d11d5bde134b952 # main
         with:
           source: site-readme.md
           output: website/index.html
-          title: SwiftUI Markdown
-          description: Render Markdown in SwiftUI with offline syntax highlighting, KaTeX and custom fonts.
-          style: '.markdown-style img { height: auto; }'
+          config: renderer/site.json
           github-corners: https://github.com/gewill/swiftui-markdown
           favicon: https://forums.developer.apple.com/forums/build-02092022-2/public/assets/favicon.ico
+
+      - name: Verify the page before publishing
+        run: |
+          grep -Fq '<title>SwiftUI Markdown</title>' website/index.html
+          grep -Fq 'src="renderer.svg"' website/index.html
+          grep -Fq "/blob/$GITHUB_SHA/renderer/src/index.js" website/index.html
+          test -s website/renderer.svg
 
       - name: Generate Contributors Images
         uses: jaywcjlove/github-action-contributors@main
@@ -50,17 +55,3 @@ jobs:
           publish_dir: ./website
           user_name: 'github-actions[bot]'
           user_email: 'github-actions[bot]@users.noreply.github.com'
-
-  # A push made with GITHUB_TOKEN does not trigger a Pages build by itself.
-  # Keep Pages write access separate from the tools that generate the site.
-  publish:
-    if: github.event.repository.has_pages && github.repository == 'gewill/swiftui-markdown'
-    needs: deploy
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-    steps:
-      - name: Publish the updated gh-pages branch
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
