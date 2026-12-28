@@ -350,6 +350,18 @@ test('the preview keeps text around malformed tags and filters untrusted markup'
     assert.equal(shown(), '<select> one two');
     render('one **<textarea>**<title></textarea> two\n\nthree');
     assert.equal(shown(), 'one <title> two three');
+    render('one *<title>*<b>bold</b></title> two\n\nthree');
+    assert.equal(shown(), 'one <b>bold</b> two three');
+    assert.equal(root.querySelector('b'), null);
+    render('one **<textarea>**<q title="&amp;"/></textarea> two\n\nthree');
+    assert.equal(shown(), 'one <q title="&"/> two three');
+    render('one **<textarea>**<img src="image.png"></textarea> two\n\nthree');
+    assert.equal(shown(), 'one <img src="image.png"> two three');
+    assert.equal(root.querySelector('img'), null);
+    render('one **<style>**<title></style> two\n\nthree');
+    assert.equal(shown(), 'one <title> two three');
+    render('one <textarea><title></textarea> two\n\nthree');
+    assert.equal(shown(), 'one two three');
     render('<script>hidden</script>\n\n**kept**');
     assert.equal(shown(), 'kept');
     assert.ok(root.querySelector('strong'));
