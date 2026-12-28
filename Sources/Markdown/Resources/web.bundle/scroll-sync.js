@@ -137,6 +137,8 @@ const markdownScrollSync = (() => {
     /// Takes the lines back out of the HTML, so that nodes still compare equal
     /// after they have moved.
     function collect(fragment) {
+        // The browser cuts a long text into several nodes.
+        fragment.normalize();
         for (const element of fragment.querySelectorAll(`[${attribute}]`)) {
             const [own, formulas] = element.getAttribute(attribute).split('|');
             const [start, end, codeStart, ...lines] = own.split(',');
@@ -190,10 +192,18 @@ const markdownScrollSync = (() => {
             const mayHide = source.includes('<');
             for (const node of nodes) {
                 if (node.nodeType === Node.TEXT_NODE && linesOf.has(node) && node.data.trim() !== '') {
-                    // Right next to raw HTML text can stand on its own.
-                    const start = first + linesOf.get(node) + breaks(/^\s*/.exec(node.data)[0]);
+                    // Right next to raw HTML text can stand on its own. It may begin
+                    // on the line of what comes before it, and count from the next.
+                    const previous = blocks.length ? blocks[blocks.length - 1].start : -1;
                     const end = first + linesOf.get(node) + breaks(node.data.trimEnd()) + 1;
-                    if (!blocks.length || start > blocks[blocks.length - 1].start) blocks.push({ element: node, start, end, first, isCode: false });
+                    let start = first + linesOf.get(node);
+                    let offset = 0;
+                    for (const { 0: space, index } of node.data.matchAll(/\s*(?:\r\n|\r|\n)\s*|^\s+/g)) {
+                        if (start > previous && index > 0) break;
+                        start += breaks(space);
+                        offset = index + space.length;
+                    }
+                    if (start > previous && start < end) blocks.push({ element: node, offset, start, end, first, isCode: false });
                 }
                 if (node.nodeType !== Node.ELEMENT_NODE) continue;
                 // Notes are gathered at the end, away from where they are written.
@@ -241,8 +251,12 @@ const markdownScrollSync = (() => {
         return range.getBoundingClientRect();
     }
 
+    /// The same on the page, wherever it is scrolled to.
+    const placeOf = ({ top, bottom, left, right }) => ({ top: top + window.scrollY, bottom: bottom + window.scrollY, left, right });
+
     // The margin above the first line belongs to it, or the tops would not meet.
-    const top = block => block.start === 0 ? 0 : boxOf(block.element).top + window.scrollY;
+    const top = ({ start, element, offset }) => start === 0 ? 0 :
+        ((offset > 0 && rectOf({ node: element, offset })) || boxOf(element)).top + window.scrollY;
     const contentHeight = () => document.documentElement.scrollHeight;
     // A short text ends above the bottom of the page.
     const textEnd = () => Math.min(contentHeight(), root.getBoundingClientRect().bottom + window.scrollY);
@@ -295,19 +309,28 @@ const markdownScrollSync = (() => {
     /// The offset of a line in the text of a block. The ones that share a row are
     /// spread over its height in their order. Going by where they are would lead
     /// back and forth in a text that runs from right to left.
-    function offsetOfStart(starts, index, { element }) {
-        const box = boxOf(element);
-        const rectAt = index => rectOf(starts[index]) || box;
+    function offsetOfStart(starts, index, block) {
+        const { element } = block;
+        // Every scroll event looks at the same few hundred of them, and in a long
+        // text each look takes time.
+        const layout = `${window.innerWidth} ${contentHeight()}`;
+        if (block.layout !== layout) Object.assign(block, { layout, box: placeOf(boxOf(element)), places: new Map() });
+        const { box, places } = block;
+        const placeAt = index => {
+            if (!places.has(index)) places.set(index, placeOf(rectOf(starts[index]) || boxOf(element)));
+            return places.get(index);
+        };
         const middle = ({ top, bottom }) => (top + bottom) / 2;
-        const rect = rectAt(index);
-        const row = last(starts, start => middle(rectOf(start) || box) < rect.top) + 1;
-        const next = last(starts, start => middle(rectOf(start) || box) <= rect.bottom) + 1;
-        const head = rectAt(Math.min(row, index));
+        const place = placeAt(index);
+        const row = last(starts, (_, index) => middle(placeAt(index)) < place.top) + 1;
+        const next = last(starts, (_, index) => middle(placeAt(index)) <= place.bottom) + 1;
+        const head = placeAt(Math.min(row, index));
         const holder = element.nodeType === Node.ELEMENT_NODE ? element : root;
         const isReversed = getComputedStyle(holder).direction === 'rtl';
-        const indent = box.width > 0 ? Math.min(1, Math.max(0, (isReversed ? box.right - head.right : head.left - box.left) / box.width)) : 0;
+        const width = box.right - box.left;
+        const indent = width > 0 ? Math.min(1, Math.max(0, (isReversed ? box.right - head.right : head.left - box.left) / width)) : 0;
         const progress = Math.max(0, index - row) / Math.max(1, next - row, index - row + 1);
-        return head.top + window.scrollY + head.height * (indent + (1 - indent) * progress);
+        return head.top + (head.bottom - head.top) * (indent + (1 - indent) * progress);
     }
 
     /// The points on either side of a line (`axis` 0) or an offset (1) within
@@ -321,8 +344,10 @@ const markdownScrollSync = (() => {
         if (index < 0) return [[0, 0], next];
         const block = list[index];
         // One that contains the next, such as a list item, ends where that starts.
-        const end = block.end >= next[0] ? next
-            : [block.end, Math.min(boxOf(block.element).bottom + window.scrollY, next[1])];
+        // Below the last one there may be notes.
+        const isLast = index + 1 === list.length;
+        const end = block.end >= next[0] && !isLast ? next
+            : [Math.min(block.end, next[0]), Math.min(boxOf(block.element).bottom + window.scrollY, next[1])];
         if (value > end[axis]) return [end, next];
         const starts = lineStarts(block, Math.min(block.end, next[0]));
         const point = index => [starts[index].line, Math.min(end[1], Math.max(top(block), offsetOfStart(starts, index, block)))];

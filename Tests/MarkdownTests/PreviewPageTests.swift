@@ -321,8 +321,9 @@ final class PreviewPageTests: XCTestCase {
                     if (line === 0 ? found > top : Math.abs(found - top) > 12) return JSON.stringify({ edit, id, line, top, found, html: element.outerHTML });
                 }
                 for (let k = 0; k < 5; k++) {
-                    const offset = random(height), back = markdownScrollSync.offsetForLine(markdownScrollSync.lineForOffset(offset));
-                    if (Math.abs(back - offset) > 40) return JSON.stringify({ edit, offset, back });
+                    const offset = random(height), line = markdownScrollSync.lineForOffset(offset), back = markdownScrollSync.offsetForLine(line);
+                    // All that is below the last line, such as the notes, is the end.
+                    if (line < text.split('\n').length && Math.abs(back - offset) > 40) return JSON.stringify({ edit, offset, back });
                 }
                 const at = random(parts.length);
                 random(2) ? parts.splice(at, 1 + random(2)) : parts.splice(at, 0, block(), block());
@@ -562,6 +563,17 @@ final class PreviewPageTests: XCTestCase {
                 markdownPage.render((line === 1 ? 'word '.repeat(6000) + text : text + 'word '.repeat(6000) + '<br>\n<b>END</b>') + '\n\nlast');
                 const target = root.querySelector(find).getBoundingClientRect().top + scrollY, offset = markdownScrollSync.offsetForLine(line);
                 if (Math.abs(offset - target) > 30) return `${text.slice(0, 30)} ${offset} for ${target}`;
+            }
+            // The last block ends above the notes, and a long text is cut in two.
+            for (const [text, line] of [['a[^1]\n\n' + Array.from({ length: 30 }, (_, i) => `[^${i + 1}]: note`).join('\n') + '\n\n```\n' + 'code\n'.repeat(60) + 'END\n```', 94],
+                [('a long line of words '.repeat(50) + '\n').repeat(100) + 'w\n'.repeat(2000) + '<b>END</b>', 2100], ['a <hr> b\nc\n' + 'word '.repeat(300) + '\n<b>END</b>', 3]]) {
+                markdownPage.render(text);
+                const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+                while (!walker.nextNode().data.includes('END')) continue;
+                range.setStart(walker.currentNode, walker.currentNode.data.indexOf('END'));
+                range.setEnd(walker.currentNode, walker.currentNode.data.indexOf('END') + 3);
+                const target = top() + scrollY, offset = markdownScrollSync.offsetForLine(line);
+                if (Math.abs(offset - target) > 30 || Math.abs(markdownScrollSync.lineForOffset(target + 1) - line) > (line > 2000 ? 80 : 2)) return `${text.slice(0, 20)} ${offset} for ${target}, line ${markdownScrollSync.lineForOffset(target + 1)}`;
             }
             // Right to left, the lines still go down the page.
             for (const text of ['אב\nגד\nהו\nזח\nטי', 'אב\nab\nגד\ncd\nהו', 'ab\nאב\nגד\ncd']) for (const direction of ['rtl', 'ltr']) {
