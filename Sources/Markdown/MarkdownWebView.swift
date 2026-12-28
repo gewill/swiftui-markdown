@@ -239,6 +239,7 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
     // MARK: Scrolling
 
     private weak var scrollProxy: MarkdownScrollProxy?
+    private var hasScrollProxy = false
     private var requestedLine: Double?
     private var isScrolling = false
     /// Counts the proxies this view has had, to tell what was meant for an
@@ -246,11 +247,13 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
     private var scrollConnection = 0
 
     func setScrollProxy(_ proxy: MarkdownScrollProxy?) {
-        guard proxy !== scrollProxy else {
+        // One that is gone reads as nil, and still has to be let go.
+        guard proxy !== scrollProxy || (proxy == nil && hasScrollProxy) else {
             return
         }
         scrollProxy?.detach(self)
         scrollProxy = proxy
+        hasScrollProxy = proxy != nil
         proxy?.attach(self)
         // What the last one asked for no longer counts, nor does the answer to it.
         requestedLine = nil

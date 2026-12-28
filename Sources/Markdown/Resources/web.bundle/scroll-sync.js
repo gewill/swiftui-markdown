@@ -43,6 +43,18 @@ const markdownScrollSync = (() => {
     // -1 is the line above the first one, where a text may start with a break.
     const unknown = -2;
 
+    /// Makes the line breaks written as &#10; spaces, which is how they look. The
+    /// others tell the lines apart.
+    function keepWrittenBreaks(text, source) {
+        const { start, end } = text.position || {};
+        if (!start?.line || !end?.line) return;
+        const written = source.slice(start.offset, end.offset);
+        if (!/&(?:#|NewLine;)/i.test(written)) return;
+        const all = written.match(/\r\n|\r|\n|&(?:#0*1[03]|#x0*[ad]|NewLine);/gi) || [];
+        if (all.length !== breaks(text.value)) return;
+        text.value = text.value.replace(/\r\n|\r|\n/g, end => all.shift()[0] === '&' ? ' ' : end);
+    }
+
     /// The first line of each text right inside a parsed node.
     function linesOfTexts({ children, tagName }, firstLine, source) {
         const texts = [];
@@ -64,6 +76,7 @@ const markdownScrollSync = (() => {
                 texts.push(unknown);
                 run = '';
             }
+            if (tagName !== 'pre') keepWrittenBreaks(child, source);
             let { value } = child;
             // The first line break in a <pre> is not part of it.
             if (tagName === 'pre' && index === 0) value = value.replace(/^(?:\r\n|\r|\n)/, '');
@@ -85,6 +98,12 @@ const markdownScrollSync = (() => {
         return texts;
     }
 
+    /// The lines of the formulas right inside a parsed node. Their element is not
+    /// made yet, so they cannot carry them.
+    const linesOfFormulas = ({ children }) => children
+        .filter(child => child.tagName === 'code' && /^katex/i.test(textOf(child)))
+        .map(({ position }) => position?.start?.line ? position.start.line - 1 : unknown);
+
     const inCode = new WeakSet();
 
     /// Writes the lines of a parsed node into the HTML it turns into, and those
@@ -95,8 +114,8 @@ const markdownScrollSync = (() => {
             // Text next to raw HTML may stand on its own. The page has no element
             // for it, so one brings its lines and is taken out again.
             const texts = linesOfTexts(node, 0, source);
-            if (children.some(child => child.type === 'text' && child.value.trim() !== '')) {
-                children.push({ type: 'element', tagName: 'wbr', properties: { [property]: ['', '', '', ...texts].join() }, children: [] });
+            if (children.some(child => child.type === 'text' ? child.value.trim() !== '' : child.tagName === 'code')) {
+                children.push({ type: 'element', tagName: 'wbr', properties: { [property]: `,,,${texts}|${linesOfFormulas(node)}` }, children: [] });
             }
             return;
         }
@@ -112,23 +131,31 @@ const markdownScrollSync = (() => {
         const codeStart = mark === '<' ? -1 : /[`~]/.test(mark) ? 1 : 0;
         if (codeStart >= 0) children.forEach(child => inCode.add(child));
         const start = position.start.line - 1;
-        node.properties[property] = [start, position.end?.line || start + 1, codeStart, ...linesOfTexts(node, start, source)].join();
+        node.properties[property] = `${[start, position.end?.line || start + 1, codeStart, ...linesOfTexts(node, start, source)]}|${linesOfFormulas(node)}`;
     }
 
     /// Takes the lines back out of the HTML, so that nodes still compare equal
     /// after they have moved.
     function collect(fragment) {
         for (const element of fragment.querySelectorAll(`[${attribute}]`)) {
-            const [start, ...values] = element.getAttribute(attribute).split(',');
-            const [end, codeStart, ...lines] = values.map(Number);
+            const [own, formulas] = element.getAttribute(attribute).split('|');
+            const [start, end, codeStart, ...lines] = own.split(',');
             element.removeAttribute(attribute);
             const holder = start === '' ? fragment : element;
             if (holder === fragment) element.remove();
-            else linesOf.set(element, { start: Number(start), end, codeStart });
-            const texts = Array.from(holder.childNodes).filter(node => node.nodeType === Node.TEXT_NODE);
-            if (texts.length !== lines.length) continue;
-            texts.forEach((text, index) => { if (lines[index] !== unknown) linesOf.set(text, lines[index]); });
+            else linesOf.set(element, { start: Number(start), end: Number(end), codeStart: Number(codeStart) });
+            const assign = (nodes, lines, valueOf) => {
+                if (nodes.length !== lines.length) return;
+                nodes.forEach((node, index) => { if (Number(lines[index]) !== unknown) linesOf.set(node, valueOf(Number(lines[index]))); });
+            };
+            const nodes = Array.from(holder.childNodes);
+            assign(nodes.filter(node => node.nodeType === Node.TEXT_NODE), lines, line => line);
+            assign(nodes.filter(node => node.className === 'katex'), formulas.split(','), line => ({ start: line, end: line + 1, codeStart: -1 }));
         }
+    }
+
+    function inherit(from, to) {
+        if (linesOf.has(from)) linesOf.set(to, linesOf.get(from));
     }
 
     const walk = node => document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
@@ -162,6 +189,12 @@ const markdownScrollSync = (() => {
             // HTML can hide anything, and looking takes time.
             const mayHide = source.includes('<');
             for (const node of nodes) {
+                if (node.nodeType === Node.TEXT_NODE && linesOf.has(node) && node.data.trim() !== '') {
+                    // Right next to raw HTML text can stand on its own.
+                    const start = first + linesOf.get(node) + breaks(/^\s*/.exec(node.data)[0]);
+                    const end = first + linesOf.get(node) + breaks(node.data.trimEnd()) + 1;
+                    if (!blocks.length || start > blocks[blocks.length - 1].start) blocks.push({ element: node, start, end, first, isCode: false });
+                }
                 if (node.nodeType !== Node.ELEMENT_NODE) continue;
                 // Notes are gathered at the end, away from where they are written.
                 // Following them would send the page there and back.
@@ -186,24 +219,33 @@ const markdownScrollSync = (() => {
         let high = list.length;
         while (low < high) {
             const middle = (low + high) >> 1;
-            if (isBefore(list[middle])) low = middle + 1;
+            if (isBefore(list[middle], middle)) low = middle + 1;
             else high = middle;
         }
         return low - 1;
     };
 
-    // The margin above the first line belongs to it, or the tops would not meet.
-    const top = block => block.start === 0 ? 0 : block.element.getBoundingClientRect().top + window.scrollY;
-    const contentHeight = () => document.documentElement.scrollHeight;
-    // A short text ends above the bottom of the page.
-    const textEnd = () => Math.min(contentHeight(), root.getBoundingClientRect().bottom + window.scrollY);
-
+    /// Where a character or an element is on the page, if it is there.
     function rectOf({ node, offset }) {
+        if (node.nodeType === Node.ELEMENT_NODE) return node.getClientRects()[0];
         const range = document.createRange();
         range.setStart(node, offset);
         range.setEnd(node, offset + 1);
         return range.getClientRects()[0];
     }
+
+    function boxOf(node) {
+        if (node.nodeType === Node.ELEMENT_NODE) return node.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getBoundingClientRect();
+    }
+
+    // The margin above the first line belongs to it, or the tops would not meet.
+    const top = block => block.start === 0 ? 0 : boxOf(block.element).top + window.scrollY;
+    const contentHeight = () => document.documentElement.scrollHeight;
+    // A short text ends above the bottom of the page.
+    const textEnd = () => Math.min(contentHeight(), root.getBoundingClientRect().bottom + window.scrollY);
 
     /// Where the lines after the first one start in the text of a block, up to
     /// `limit`, where it ends or the next one starts.
@@ -211,10 +253,19 @@ const markdownScrollSync = (() => {
         if (block.lineStarts) return block.lineStarts;
         const starts = block.lineStarts = [];
         if (block.isCode || block.end - block.start < 2) return starts;
-        const walker = document.createTreeWalker(block.element, NodeFilter.SHOW_TEXT);
+        const walker = walk(block.element);
         let latest = block.start;
-        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        for (let node = walker.currentNode; node; node = walker.nextNode()) {
             if (!linesOf.has(node)) continue;
+            if (node.nodeType === Node.ELEMENT_NODE) {
+                // A picture or a formula has a line, but no text that knows it.
+                if (!node.matches('img, .markdown-blocked-image, .katex')) continue;
+                const line = block.first + linesOf.get(node).start;
+                if (line <= latest || line >= limit || !rectOf({ node })) continue;
+                starts.push({ line, node, offset: 0 });
+                latest = line;
+                continue;
+            }
             let line = block.first + linesOf.get(node);
             if (line >= limit) break;
             let isHidden = false;
@@ -241,13 +292,22 @@ const markdownScrollSync = (() => {
         return starts;
     }
 
-    /// The offset of a line in the text of a block. Several may share a row, and
-    /// are then spread over its height.
-    function offsetOfStart(start, { element }) {
-        const rect = rectOf(start) || element.getBoundingClientRect();
-        const box = element.getBoundingClientRect();
-        const across = box.width > 0 ? Math.min(1, Math.max(0, (rect.left - box.left) / box.width)) : 0;
-        return rect.top + window.scrollY + across * rect.height;
+    /// The offset of a line in the text of a block. The ones that share a row are
+    /// spread over its height in their order. Going by where they are would lead
+    /// back and forth in a text that runs from right to left.
+    function offsetOfStart(starts, index, { element }) {
+        const box = boxOf(element);
+        const rectAt = index => rectOf(starts[index]) || box;
+        const middle = ({ top, bottom }) => (top + bottom) / 2;
+        const rect = rectAt(index);
+        const row = last(starts, start => middle(rectOf(start) || box) < rect.top) + 1;
+        const next = last(starts, start => middle(rectOf(start) || box) <= rect.bottom) + 1;
+        const head = rectAt(Math.min(row, index));
+        const holder = element.nodeType === Node.ELEMENT_NODE ? element : root;
+        const isReversed = getComputedStyle(holder).direction === 'rtl';
+        const indent = box.width > 0 ? Math.min(1, Math.max(0, (isReversed ? box.right - head.right : head.left - box.left) / box.width)) : 0;
+        const progress = Math.max(0, index - row) / Math.max(1, next - row, index - row + 1);
+        return head.top + window.scrollY + head.height * (indent + (1 - indent) * progress);
     }
 
     /// The points on either side of a line (`axis` 0) or an offset (1) within
@@ -262,14 +322,14 @@ const markdownScrollSync = (() => {
         const block = list[index];
         // One that contains the next, such as a list item, ends where that starts.
         const end = block.end >= next[0] ? next
-            : [block.end, Math.min(block.element.getBoundingClientRect().bottom + window.scrollY, next[1])];
+            : [block.end, Math.min(boxOf(block.element).bottom + window.scrollY, next[1])];
         if (value > end[axis]) return [end, next];
         const starts = lineStarts(block, Math.min(block.end, next[0]));
-        const point = start => [start.line, Math.min(end[1], Math.max(top(block), offsetOfStart(start, block)))];
-        const before = last(starts, start => (axis === 0 ? start.line : point(start)[1]) <= value);
+        const point = index => [starts[index].line, Math.min(end[1], Math.max(top(block), offsetOfStart(starts, index, block)))];
+        const before = last(starts, (start, index) => (axis === 0 ? start.line : point(index)[1]) <= value);
         return [
-            before < 0 ? [block.start, top(block)] : point(starts[before]),
-            before + 1 < starts.length ? point(starts[before + 1]) : end
+            before < 0 ? [block.start, top(block)] : point(before),
+            before + 1 < starts.length ? point(before + 1) : end
         ];
     }
 
@@ -337,7 +397,7 @@ const markdownScrollSync = (() => {
 
     // The events can take their time on a busy device, unless the page is in use.
     // One that ends where the editor is has nothing to tell it.
-    const isExpected = () => expected.some(({ offset, time }) => Math.abs(window.scrollY - offset) < 1 && (!isTouched || performance.now() - time < 500)) ||
+    const isExpected = () => expected.some(({ offset, time }) => Math.abs(window.scrollY - offset) < 1 && performance.now() - time < (isTouched ? 500 : 3000)) ||
         (!isTouched && requestedLine !== null && Math.abs(window.scrollY - placeForLine(requestedLine)) < 1.5);
 
     function connect(number) {
@@ -401,11 +461,12 @@ const markdownScrollSync = (() => {
     window.addEventListener('scroll', () => {
         // A wide table scrolls sideways, which is no matter of lines.
         const isVertical = window.scrollY !== lastOffset;
-        // A page that got shorter is pulled up, and nobody scrolled.
-        const end = Math.max(0, contentHeight() - window.innerHeight);
-        const isPulled = lastOffset > end + 1 && Math.abs(window.scrollY - end) < 1.5;
+        const before = lastOffset;
         lastOffset = window.scrollY;
         if (!connection || !isVertical || performance.now() < settlesUntil) return;
+        // A page that got shorter is pulled up, and nobody scrolled.
+        const end = Math.max(0, contentHeight() - window.innerHeight);
+        const isPulled = before > end + 1 && Math.abs(window.scrollY - end) < 1.5;
         if (isPulled || isExpected()) return;
         // Whoever scrolls the page leads from here on.
         expected = [];
@@ -428,9 +489,9 @@ const markdownScrollSync = (() => {
     root.addEventListener('toggle', () => { blocks = null; }, true);
 
     root.addEventListener('dblclick', event => {
-        if (!connection || event.target.closest('a, .copied')) return;
+        if (!connection || event.target.closest('a[href], .copied')) return;
         post('mdPreviewDidOpenSource', lineAt(event.target, event.clientX, event.clientY));
     });
 
-    return { annotate, collect, transfer, didRender, scrollToLine, follow, expectScroll, currentLine, offsetForLine, lineForOffset, lineAt, connect, reset };
+    return { annotate, collect, inherit, transfer, didRender, scrollToLine, follow, expectScroll, currentLine, offsetForLine, lineForOffset, lineAt, connect, reset };
 })();

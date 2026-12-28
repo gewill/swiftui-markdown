@@ -59,7 +59,8 @@ const markdownPage = (() => {
     /// is a tag.
     function tagsIn(text, showsAll) {
         const tags = [];
-        const start = /<(?:(\/?)([a-z][^\t\n\f\r />]*)|[!?/])/gi;
+        // A name can be as long as the text. The ones that matter are short.
+        const start = /<(?:(\/?)([a-z][^\t\n\f\r />]{0,20})|[!?/])/gi;
         const lacksEnd = new Set();
         let unended = 0;
         for (let match = start.exec(text); match; match = start.exec(text)) {
@@ -91,28 +92,39 @@ const markdownPage = (() => {
     /// Works on the parsed document: what stands in code is no tag. `showsAll`
     /// shows every tag that could swallow anything, closed or not.
     function showUnclosedTags({ showsAll }) {
+        // The part of a <details> that folds is often written as Markdown, with
+        // the tags around it in different blocks.
+        const closingDetails = new Map();
         // From the end to the start. Returns the closing tags in `node` that
         // have nothing to close in there.
         const visit = (node, showsAll) => {
             const closing = new Map();
-            const count = (name, change) => closing.set(name, (closing.get(name) || 0) + change);
+            const countsOf = name => name === 'details' ? closingDetails : closing;
+            const count = (name, change) => countsOf(name).set(name, (countsOf(name).get(name) || 0) + change);
             for (const child of node.children.slice().reverse()) {
                 // Notes move to the end of the page, away from what could close them.
                 if (child.children) visit(child, showsAll || child.type === 'footnoteDefinition').forEach((number, name) => count(name, number));
                 if (child.type !== 'html') continue;
                 const { value } = child;
-                const parts = [];
+                let parts = [];
                 let rest = value.length;
+                let textStart = value.length;
                 for (const { index, name, end, isClosing, isEnded } of tagsIn(value, showsAll).reverse()) {
-                    if (isEnded && !showsAll && (isClosing || closing.get(name) > 0)) {
+                    if (isEnded && !showsAll && (isClosing || countsOf(name).get(name) > 0)) {
                         count(name, isClosing ? 1 : -1);
                         continue;
                     }
-                    // Its attributes may hold more that looks like a tag.
-                    parts.push(value.slice(end, rest), value.slice(index, end).replace(/</g, '&lt;'));
+                    if (verbatim.has(name) && !isClosing) {
+                        // What follows was no HTML in there, and still is none.
+                        parts = [];
+                        textStart = index;
+                    } else {
+                        // Its attributes may hold more that looks like a tag.
+                        parts.push(value.slice(end, rest), value.slice(index, end).replace(/</g, '&lt;'));
+                    }
                     rest = index;
                 }
-                child.value = value.slice(0, rest) + parts.reverse().join('');
+                child.value = value.slice(0, rest) + parts.reverse().join('') + value.slice(textStart).replace(/</g, '&lt;');
             }
             return closing;
         };
@@ -123,15 +135,37 @@ const markdownPage = (() => {
         };
     }
 
+    /// The lines to highlight in a code block, as in {1,3-5}, are written out one
+    /// by one. Keeps to those there are.
+    function limitHighlights() {
+        const linesIn = (list, count) => {
+            const ranges = list.slice(1, -1).split(',').map(part => /^\s*(\d+)(?:-(\d+))?\s*$/.exec(part)).filter(Boolean)
+                .map(([, from, to = from]) => [Math.min(from, to), Math.min(count, Math.max(from, to))])
+                .sort(([a], [b]) => a - b);
+            const lines = [];
+            for (const [from, to] of ranges) {
+                for (let line = Math.max(1, from, (lines[lines.length - 1] || 0) + 1); line <= to; line += 1) lines.push(line);
+            }
+            return lines.length > 0 ? `{${lines.join()}}` : '';
+        };
+        const visit = node => {
+            node.children?.forEach(visit);
+            if (node.type !== 'code' || !node.meta) return;
+            node.meta = node.meta.replace(/\{[\d,\s-]+\}/g, list => linesIn(list, node.value.split('\n').length));
+        };
+        return visit;
+    }
+
     const buttons = new WeakSet();
     const options = {
         rewrite: node => {
             if (node.type !== 'element') return;
             // Formulas and copy buttons are made after this. A document cannot
             // pass anything of its own off as one, nor borrow their styles.
-            const names = node.properties?.className;
-            if (names && !buttons.has(node)) {
-                node.properties.className = [].concat(names).flatMap(name => String(name).split(/\s+/))
+            // A comment can add a class as well, under whatever spelling it likes.
+            for (const key of buttons.has(node) ? [] : Object.keys(node.properties || {})) {
+                if (!/^class(?:name)?$/i.test(key)) continue;
+                node.properties[key] = [].concat(node.properties[key]).flatMap(name => String(name).split(/\s+/))
                     .filter(name => !/^(?:katex|copied|markdown-)/i.test(name));
             }
             if (node.tagName === 'pre') {
@@ -144,13 +178,18 @@ const markdownPage = (() => {
 
     function parse(source, showsAll = false) {
         const mayHoldTags = /<[a-z/!?]/i.test(source);
-        const remarkPlugins = mayHoldTags ? [[showUnclosedTags, { showsAll }]] : [];
+        const remarkPlugins = [limitHighlights];
+        if (mayHoldTags) remarkPlugins.push([showUnclosedTags, { showsAll }]);
+        // The parser counts from behind a byte order mark.
+        const text = source.replace(/^\uFEFF/, '');
         const rewrite = node => {
-            markdownScrollSync.annotate(node, source);
+            markdownScrollSync.annotate(node, text);
             options.rewrite(node);
         };
         const html = markdown.default(source, { rewrite, remarkPlugins });
-        const content = sanitizeMarkdown(html, { allowsRemoteImages, inspect: markdownScrollSync.collect });
+        const content = sanitizeMarkdown(html, {
+            allowsRemoteImages, inspect: markdownScrollSync.collect, didReplace: markdownScrollSync.inherit
+        });
         if (mayHoldTags) {
             // Tags that cross each other can still swallow the rest. The parser
             // has the last word: if the mark is not where it was put, neither is
@@ -243,6 +282,9 @@ const markdownPage = (() => {
         getSelection().removeAllRanges();
         scrollTo(0, 0);
         markdownScrollSync.reset();
+        clearTimeout(copiedTimer);
+        // The parser keeps the last &name; it has looked up.
+        markdown.default('&amp;');
         // `RegExp.input` holds on to the last text that was searched.
         /^/.test('');
     }
@@ -285,6 +327,8 @@ const markdownPage = (() => {
         return text;
     }
 
+    let copiedTimer = 0;
+
     // One listener for every copy button: inline handlers would need the policy
     // to allow inline scripts, which is what keeps scripts in a document out.
     root.addEventListener('click', event => {
@@ -292,8 +336,10 @@ const markdownPage = (() => {
         const block = button && button.closest('pre');
         if (!block) return;
         copyTextToClipboard(textOf(block), () => {
+            root.querySelector('.copied.active')?.classList.remove('active');
             button.classList.add('active');
-            setTimeout(() => button.classList.remove('active'), 2000);
+            clearTimeout(copiedTimer);
+            copiedTimer = setTimeout(() => button.classList.remove('active'), 2000);
         });
     });
     // Jumps within the page are made here. As a navigation they would put a part
@@ -306,7 +352,9 @@ const markdownPage = (() => {
         let id = target.slice(1);
         try { id = decodeURIComponent(id); } catch (error) { /* Not encoded. */ }
         const element = id && (document.getElementById(id) || root.querySelector(`a[name="${CSS.escape(id)}"]`));
-        if (element && root.contains(element)) element.scrollIntoView();
+        if (!element || !root.contains(element)) return;
+        element.scrollIntoView();
+        takeReadingPosition();
     });
     // Only a selection has a menu worth showing. The page's own offers Reload.
     document.addEventListener('contextmenu', event => {
