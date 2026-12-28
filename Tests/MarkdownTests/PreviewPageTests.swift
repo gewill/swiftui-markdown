@@ -643,13 +643,17 @@ final class PreviewPageTests: XCTestCase {
 
     /// As a navigation, a jump would leave part of the document in the address.
     func testFootnotesJumpWithoutNavigating() async throws {
-        let view = try await makeView()
+        // Without a window the page has no height, and scrolls right back.
+        let view = try await makeVisibleView()
         view.setContent("a[^private]\n\n" + String(repeating: "line\n\n", count: 200) + "[^private]: note")
         try await wait(view, "root.querySelector('.footnotes') !== null")
         // On iOS a scroll is undone while the scroll view still learns the size.
         try await Task.sleep(nanoseconds: 300_000_000)
         _ = try await evaluate(view, "root.querySelector('sup a').click()")
         try await wait(view, "scrollY > 1000")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let stays = try await evaluate(view, "scrollY > 1000")
+        XCTAssertEqual(stays, "true")
         let place = try await evaluate(view, "location.href + history.length")
         XCTAssertEqual(place, "markdown-preview://preview/index.html1")
         view.setContent("[go](#end)\n\n" + String(repeating: "line\n\n", count: 200) + "<a name=\"end\">end</a>")
