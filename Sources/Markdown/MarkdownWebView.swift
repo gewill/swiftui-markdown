@@ -17,55 +17,21 @@ import WebKit
 #endif
 
 
-// JS Func
-typealias JavascriptCallback = (Result<Any?, Error>) -> Void
-private struct JavascriptFunction {
-
-    let functionString: String
-    let callback: JavascriptCallback?
-
-    init(functionString: String, callback: JavascriptCallback? = nil) {
-        self.functionString = functionString
-        self.callback = callback
-    }
-}
-
 /// The platform view that hosts the preview.
 ///
 /// ``Markdown`` creates one of these and drives it; there is normally no reason
 /// to use it directly. It is public because `Markdown` vends it from
 /// `makeNSView(context:)` and `makeUIView(context:)`.
 public class MarkdownWebView: CustomView, WKNavigationDelegate {
-    @Environment(\.openURL) private var openURL
+    /// Opens a link. Set by ``Markdown``, since only a view can read the
+    /// environment. By default the system decides.
+    var openURL = EnvironmentValues().openURL
     private struct Constants {
         static let mdPreviewDidReady = "mdPreviewDidReady"
         static let mdPreviewDidChanged = "mdPreviewDidChanged"
     }
-    private lazy var webview: WKWebView = {
-        let preferences = WKPreferences()
-        var userController = WKUserContentController()
-        userController.add(self, name: Constants.mdPreviewDidReady) // Callback from Ace editor js
-        userController.add(self, name: Constants.mdPreviewDidChanged)
-        let configuration = WKWebViewConfiguration()
-        configuration.preferences = preferences
-        configuration.userContentController = userController
-        let webView = WKWebView(frame: bounds, configuration: configuration)
-        webView.navigationDelegate = self
-
-        #if DEBUG
-        if #available(iOS 16.4, macOS 13.3, *) {
-            webView.isInspectable = true
-        }
-        #endif
-
-        #if os(OSX)
-        webView.setValue(true, forKey: "drawsTransparentBackground") // Prevent white flick
-        #elseif os(iOS)
-        webView.isOpaque = false
-        #endif
-
-        return webView
-    }()
+    /// Nil once the view has been dismantled and the page handed back.
+    private(set) var page: PreviewPage?
 
     var textDidChanged: ((String) -> Void)?
 
@@ -74,7 +40,16 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
     internal var pendingContent: String?
     internal var pendingStyle: MarkdownStyle?
     internal var pendingTheme: ColorScheme?
-    internal private(set) var appliedFontFaces = [MarkdownFontFace]()
+    internal var appliedFontFaces: [MarkdownFontFace] { page?.appliedFontFaces ?? [] }
+    private var isRendering = false
+    private var needsRender = false
+    /// Tells a render that was running when its page went away from a current one.
+    private var renderGeneration = 0
+    /// How often in a row the content process went down while rendering.
+    private var crashes = 0
+    private var lastRendered = ""
+    /// The failure can be reported before the end of the process is.
+    private var hasFailed = false
     private var currentStyle: MarkdownStyle?
     private var currentTheme: ColorScheme?
 
@@ -87,6 +62,18 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
         super.init(coder: coder)
         initWebView()
     }
+
+    #if os(OSX)
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { didJoinWindow() }
+    }
+    #else
+    public override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { didJoinWindow() }
+    }
+    #endif
 
     func setContent(_ value: String) {
         guard currentContent != value else {
@@ -119,116 +106,72 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
         }
     }
 
+    /// Rendering a long document can take longer than the gap between two
+    /// keystrokes. Only one render runs at a time and it is followed by the
+    /// latest text, so updates never queue up behind each other.
     private func executeSetContent(_ value: String) {
-        //
-        // It's tricky to pass FULL JSON or HTML text with \n or "", ... into JS Bridge
-        // Have to wrap with `data_here`
-        // And use String.raw to prevent escape some special string -> String will show exactly how it's
-        // https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Template_literals
-        //
-        let first = "var content = String.raw`"
-        let content = """
-        \(value)
-        """.replacingOccurrences(of: "`", with: "\\`", options: .literal, range: nil)
-            .replacingOccurrences(of: "{", with: "\\{", options: .literal, range: nil)
+        guard !isRendering else {
+            needsRender = true
+            return
+        }
+        isRendering = true
+        if value != lastRendered {
+            // Changed, it deserves another try. Once.
+            lastRendered = value
+            crashes = min(crashes, 1)
+        }
+        let isPlain = crashes > 1
+        let generation = renderGeneration
+        callPage(isPlain ? "renderPlain" : "render", Self.javascriptStringLiteral(value)) { [weak self] error in
+            guard let self = self, self.renderGeneration == generation else {
+                return
+            }
+            self.isRendering = false
+            self.hasFailed = error != nil
+            if error == nil, !isPlain {
+                self.crashes = 0
+            }
+            if self.needsRender {
+                self.needsRender = false
+                self.executeSetContent(self.currentContent)
+            }
+        }
+    }
 
-        let end = "`; markdownPreview(content.replace(/\\\\`/g, '`').replace(/\\\\{/g, '{'));"
-
-        let script = first + content + end
-        callJavascript(javascriptString: script)
+    private func resetRendering() {
+        renderGeneration += 1
+        isRendering = false
+        needsRender = false
+        hasFailed = false
     }
 
     private func executeSetTheme(_ theme: ColorScheme) {
         // marked.css keys its colour variables off this attribute. The theme-light
         // and theme-dark classes it replaces were never read by any stylesheet.
         let mode = theme == .dark ? "dark" : "light"
-        callJavascript(javascriptString: "document.documentElement.setAttribute('data-color-mode', '\(mode)');")
+        callPage("setTheme", Self.javascriptStringLiteral(mode))
     }
 
+    /// Everything but the font files goes across in a single call.
     private func executeSetMarkdownStyle(_ style: MarkdownStyle) {
-        resetAllPaddings()
-
-        if let padding = style.padding {
-            setPadding(padding)
+        let padding = Self.paddingProperties(for: style)
+        let values = Dictionary(Self.rootVariables(for: style).map { ($0.name, $0.value) }) { $1 }
+        // Names the style leaves out are sent as null, which clears them.
+        let variables = Self.rootVariableNames.reduce(into: [String: Any]()) {
+            $0[$1] = values[$1] ?? NSNull()
         }
-        if let paddingTop = style.paddingTop {
-            setPaddingTop(paddingTop)
-        }
-        if let paddingBottom = style.paddingBottom {
-            setPaddingBottom(paddingBottom)
-        }
-        if let paddingLeft = style.paddingLeft {
-            setPaddingLeft(paddingLeft)
-        }
-        if let paddingRight = style.paddingRight {
-            setPaddingRight(paddingRight)
-        }
-
-        applyRootVariables(for: style)
+        callPage("setStyle", Self.javascriptObjectLiteral(padding), Self.javascriptObjectLiteral(variables))
         applyFontFaces(style.fontFaces)
     }
 
-    /// Custom properties go straight onto the root element. Rewriting a <style>
-    /// sheet instead re-parses every @font-face in it and drops the already
-    /// loaded fonts, which shows up as a flash of fallback text on each change.
-    private func applyRootVariables(for style: MarkdownStyle) {
-        let assignments = Self.rootVariables(for: style)
-            .map { "style.setProperty(\(Self.javascriptStringLiteral($0.name)), \(Self.javascriptStringLiteral($0.value)));" }
-            .joined(separator: "\n            ")
-        let names = Self.rootVariableNames
-            .map(Self.javascriptStringLiteral)
-            .joined(separator: ", ")
-
-        let script = """
-        (function() {
-            var style = document.documentElement.style;
-            [\(names)].forEach(function(name) { style.removeProperty(name); });
-            \(assignments)
-        })();
-        """
-        callJavascript(javascriptString: script)
-    }
-
-    /// Rebuilt only when the faces themselves change: the data URLs run to
-    /// megabytes, and re-assigning them makes WebKit decode every font again.
+    /// Rebuilt only when the faces themselves change, since replacing the rules
+    /// makes WebKit load every font again. A reused page still has its own.
     private func applyFontFaces(_ fontFaces: [MarkdownFontFace]) {
-        guard fontFaces != appliedFontFaces else {
+        guard let page = page, fontFaces != page.appliedFontFaces else {
             return
         }
-        appliedFontFaces = fontFaces
-
-        guard !fontFaces.isEmpty else {
-            injectFontFaceCSS("")
-            return
-        }
-
-        // Reading and base64-encoding the files is slow enough to drop frames on
-        // the SwiftUI update path, so keep it off the main thread.
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let css = Self.fontFaceCSS(for: fontFaces)
-            DispatchQueue.main.async {
-                // A newer style may have landed while this was encoding.
-                guard let self = self, self.appliedFontFaces == fontFaces else {
-                    return
-                }
-                self.injectFontFaceCSS(css)
-            }
-        }
-    }
-
-    private func injectFontFaceCSS(_ css: String) {
-        let script = """
-        (function() {
-            var styleElement = document.getElementById('__markdown_font_faces__');
-            if (!styleElement) {
-                styleElement = document.createElement('style');
-                styleElement.id = '__markdown_font_faces__';
-                document.head.appendChild(styleElement);
-            }
-            styleElement.textContent = \(Self.javascriptStringLiteral(css));
-        })();
-        """
-        callJavascript(javascriptString: script)
+        page.appliedFontFaces = fontFaces
+        callPage("setFontFaces", Self.javascriptStringLiteral(Self.fontFaceCSS(for: fontFaces)))
     }
 
     /// Applies whatever arrived before the page was ready. Theme and style go
@@ -250,48 +193,38 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
         }
     }
 
-    private func resetAllPaddings() {
-        let script = """
-        if (window.__markdown_preview__) {
-            __markdown_preview__.style.padding = '';
-            __markdown_preview__.style.paddingTop = '';
-            __markdown_preview__.style.paddingBottom = '';
-            __markdown_preview__.style.paddingLeft = '';
-            __markdown_preview__.style.paddingRight = '';
+    /// The preview never leaves its own page. Links open outside it, and only
+    /// when someone follows one: a document must not open anything by itself.
+    public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? false
+        switch Self.policy(for: navigationAction.request.url, type: navigationAction.navigationType, isMainFrame: isMainFrame) {
+        case .allow:
+            decisionHandler(.allow)
+        case .open(let url):
+            openURL(url)
+            decisionHandler(.cancel)
+        case .cancel:
+            decisionHandler(.cancel)
         }
-        """
-        callJavascript(javascriptString: script)
     }
 
-    private func setPadding(_ padding: Int) {
-        callJavascript(javascriptString: "__markdown_preview__.style.padding = '\(padding)px';")
+    enum NavigationPolicy: Equatable {
+        case allow
+        case open(URL)
+        case cancel
     }
-    private func setPaddingTop(_ top: Int) {
-        callJavascript(javascriptString: "__markdown_preview__.style.paddingTop = '\(top)px';")
-    }
-    private func setPaddingBottom(_ bottom: Int) {
-        callJavascript(javascriptString: "__markdown_preview__.style.paddingBottom = '\(bottom)px';")
-    }
-    private func setPaddingLeft(_ left: Int) {
-        callJavascript(javascriptString: "__markdown_preview__.style.paddingLeft = '\(left)px';")
-    }
-    private func setPaddingRight(_ right: Int) {
-        callJavascript(javascriptString: "__markdown_preview__.style.paddingRight = '\(right)px';")
-    }
-    ///  open links in browsers
-    public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        if let url = navigationAction.request.url {
-            if url.isFileURL == false {
-                openURL(url)
-                decisionHandler(.cancel)
-                return
-            }
+
+    static func policy(for url: URL?, type: WKNavigationType, isMainFrame: Bool) -> NavigationPolicy {
+        guard let url = url else {
+            return .cancel
         }
-        decisionHandler(.allow)
-    }
-    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        /// Disable right-click menu
-        webView.evaluateJavaScript("document.body.setAttribute('oncontextmenu', 'event.preventDefault();');", completionHandler: nil);
+        if url.scheme == PreviewResources.scheme {
+            // Only the host loads the page. A link to it would lose the document
+            // or pick the page that allows remote images. Jumps to a footnote
+            // never get here: main.js scrolls to it.
+            return type == .other && isMainFrame && PreviewResources.isPage(url) ? .allow : .cancel
+        }
+        return type == .linkActivated ? .open(url) : .cancel
     }
 
     /// The content process can be killed under memory pressure. Without this the
@@ -301,58 +234,103 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
         Self.log("web content process terminated, reloading the preview")
 
         pageLoaded = false
-        appliedFontFaces = []
+        // A document that takes the process down would do so again and again.
+        if isRendering || hasFailed {
+            crashes += 1
+        }
+        requeueEverything()
+        page?.load()
+    }
+
+    /// Off by default: a remote image tells its server when the text is read.
+    func setAllowsRemoteImages(_ isAllowed: Bool) {
+        guard let page = page, page.allowsRemoteImages != isAllowed else {
+            return
+        }
+        pageLoaded = false
+        requeueEverything()
+        page.allowsRemoteImages = isAllowed
+        page.load()
+    }
+
+    private func requeueEverything() {
+        resetRendering()
         pendingTheme = currentTheme
         pendingStyle = currentStyle
         pendingContent = currentContent
+    }
 
-        loadPage()
+    /// Hands the page back for the next preview, without the document.
+    func dismantle() {
+        guard let page = page else {
+            return
+        }
+        self.page = nil
+        pageLoaded = false
+        resetRendering()
+        currentContent = ""
+        lastRendered = ""
+        pendingContent = nil
+        PreviewPage.recycle(page)
     }
 }
 
 
 extension MarkdownWebView {
     private func initWebView() {
+        let page = PreviewPage.take()
+        page.owner = self
+        self.page = page
+        if page.isReady {
+            // Usually didMoveToWindow gets there first. A view that is rendered
+            // without ever joining a window must not stay empty.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.flushReusedPage()
+            }
+        }
+
+        let webview = page.webView
+        webview.navigationDelegate = self
         webview.translatesAutoresizingMaskIntoConstraints = false
         addSubview(webview)
-        webview.leadingAnchor.constraint(equalTo: leadingAnchor).isActive = true
-        webview.trailingAnchor.constraint(equalTo: trailingAnchor).isActive = true
-        webview.topAnchor.constraint(equalTo: topAnchor).isActive = true
-        webview.bottomAnchor.constraint(equalTo: bottomAnchor).isActive = true
-
-        loadPage()
+        NSLayoutConstraint.activate([
+            webview.leadingAnchor.constraint(equalTo: leadingAnchor),
+            webview.trailingAnchor.constraint(equalTo: trailingAnchor),
+            webview.topAnchor.constraint(equalTo: topAnchor),
+            webview.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
     }
 
-    private func loadPage() {
-        guard let bundlePath = Bundle.module.path(forResource: "web", ofType: "bundle"),
-              let bundle = Bundle(path: bundlePath),
-              let indexPath = bundle.path(forResource: "index", ofType: "html"),
-              let data = try? Data(contentsOf: URL(fileURLWithPath: indexPath)),
-              let resourceURL = bundle.resourceURL else {
-            Self.log("could not load the bundled preview page")
+    /// A reused page waits with its content until the view is in a window.
+    ///
+    /// Joining one makes the main thread wait for the page, for up to a quarter
+    /// of a second. Rendering a long document first would use up all of it.
+    private func didJoinWindow() {
+        DispatchQueue.main.async { [weak self] in self?.flushReusedPage() }
+    }
+
+    private func flushReusedPage() {
+        // Allowing remote images reloads the page, which reports back by itself.
+        guard !pageLoaded, page?.isReady == true else {
             return
         }
+        flushPendingUpdates()
+    }
 
-        webview.load(data, mimeType: "text/html", characterEncodingName: "utf-8", baseURL: resourceURL)
-    }
-    private func callJavascriptFunction(function: JavascriptFunction) {
-        webview.evaluateJavaScript(function.functionString) { (response, error) in
+    /// Calls a function of `markdownPage` in main.js. The arguments must already
+    /// be JavaScript literals.
+    private func callPage(_ function: String, _ arguments: String..., completion: ((Error?) -> Void)? = nil) {
+        guard pageLoaded, let page = page else {
+            Self.log("\(function) was called before the page was ready")
+            completion?(nil)
+            return
+        }
+        page.call(function, arguments) { error in
             if let error = error {
-                function.callback?(.failure(error))
+                // Only the code: the message can quote the document.
+                Self.log("\(function) failed with code \((error as NSError).code)")
             }
-            else {
-                function.callback?(.success(response))
-            }
-        }
-    }
-    private func callJavascript(javascriptString: String, callback: JavascriptCallback? = nil) {
-        if pageLoaded {
-            callJavascriptFunction(function: JavascriptFunction(functionString: javascriptString, callback: callback))
-        }
-        else {
-            #if DEBUG
-            print("WARNING: callJavascript was called before pageLoaded: \(javascriptString)")
-            #endif
+            completion?(error)
         }
     }
 }
@@ -392,6 +370,18 @@ extension MarkdownWebView {
         return variables
     }
 
+    /// `padding` first, so the edges that are set win over it.
+    static func paddingProperties(for style: MarkdownStyle) -> [String: Any] {
+        let all = style.padding
+        let edges = [
+            "paddingTop": style.paddingTop ?? all,
+            "paddingRight": style.paddingRight ?? all,
+            "paddingBottom": style.paddingBottom ?? all,
+            "paddingLeft": style.paddingLeft ?? all
+        ]
+        return edges.compactMapValues { $0.map { "\($0)px" } }
+    }
+
     static func fontFaceCSS(for fontFaces: [MarkdownFontFace]) -> String {
         fontFaces.compactMap(fontFaceCSS).joined(separator: "\n")
     }
@@ -425,30 +415,11 @@ extension MarkdownWebView {
         return String(json.dropFirst().dropLast())
     }
 
-    /// Encoded faces are held in a bounded cache: a four-face family runs to
-    /// roughly 1.5 MB of base64, which used to be retained for the process
-    /// lifetime with no way to reclaim it.
-    private static let sourceCache: NSCache<NSString, NSString> = {
-        let cache = NSCache<NSString, NSString>()
-        cache.totalCostLimit = 32 * 1024 * 1024
-        return cache
-    }()
-
-    /// The cache outlives individual views, so tests that assert on encoding need
-    /// a way back to a known state.
-    internal static func clearFontCache() {
-        sourceCache.removeAllObjects()
-    }
-
-    private static func cacheKey(for source: MarkdownFontSource) -> NSString {
-        switch source {
-        case .fileURL(let url):
-            return "file|\(url.absoluteString)" as NSString
-        case .appResource(let name, let fileExtension, let bundleIdentifier):
-            return "app|\(bundleIdentifier ?? "")|\(name)|\(fileExtension ?? "")" as NSString
-        case .bundleResource(let name, let fileExtension, let bundle):
-            return "bundle|\(bundle.bundleURL.absoluteString)|\(name)|\(fileExtension ?? "")" as NSString
+    static func javascriptObjectLiteral(_ value: [String: Any]) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: value, options: .sortedKeys) else {
+            return "{}"
         }
+        return String(decoding: data, as: UTF8.self)
     }
 
     private static func fontFaceCSS(_ fontFace: MarkdownFontFace) -> String? {
@@ -515,54 +486,33 @@ extension MarkdownWebView {
     }
 
     /// Returns a ready-to-use `src` descriptor, e.g.
-    /// `url('data:font/ttf;base64,...') format('truetype')`.
+    /// `url('markdown-preview://preview/fonts/1.ttf') format('truetype')`.
+    /// WebKit asks for the file itself, so its bytes never pass through a script.
     private static func fontSource(for source: MarkdownFontSource) -> String? {
-        let key = cacheKey(for: source)
-        if let cached = sourceCache.object(forKey: key) {
-            return cached as String
-        }
-
         guard let url = url(for: source) else {
             return nil
         }
-
-        // Validate local file URL
         guard url.isFileURL else {
-            log("only supports local file URLs for font sources. Got: \(url)")
+            log("only supports local file URLs for font sources")
+            return nil
+        }
+        guard FileManager.default.isReadableFile(atPath: url.path) else {
+            log("could not read font \(url.lastPathComponent)")
             return nil
         }
 
-        let data: Data
-        do {
-            data = try Data(contentsOf: url)
-        } catch {
-            log("could not read font at \(url.path): \(error.localizedDescription)")
-            return nil
-        }
-
-        let mimeType: String
         let format: String?
         switch url.pathExtension.lowercased() {
-        case "otf":
-            (mimeType, format) = ("font/otf", "opentype")
-        case "ttf":
-            (mimeType, format) = ("font/ttf", "truetype")
-        case "woff":
-            (mimeType, format) = ("font/woff", "woff")
-        case "woff2":
-            (mimeType, format) = ("font/woff2", "woff2")
-        default:
-            // Let WebKit sniff an unknown extension rather than claim a format.
-            (mimeType, format) = ("application/octet-stream", nil)
+        case "otf": format = "opentype"
+        case "ttf": format = "truetype"
+        case "woff": format = "woff"
+        case "woff2": format = "woff2"
+        // Let WebKit sniff an unknown extension rather than claim a format.
+        default: format = nil
         }
 
-        var descriptor = "url('data:\(mimeType);base64,\(data.base64EncodedString())')"
-        if let format = format {
-            descriptor += " format('\(format)')"
-        }
-
-        sourceCache.setObject(descriptor as NSString, forKey: key, cost: descriptor.utf8.count)
-        return descriptor
+        let descriptor = "url('\(PreviewResources.fontURL(for: url).absoluteString)')"
+        return format.map { "\(descriptor) format('\($0)')" } ?? descriptor
     }
 
     private static func cssSingleQuoted(_ value: String) -> String {
@@ -582,6 +532,12 @@ extension MarkdownWebView: WKScriptMessageHandler {
 
         // is Ready
         if message.name == Constants.mdPreviewDidReady {
+            page?.isReady = true
+            if pageLoaded {
+                // The page was loaded a second time, and is empty again.
+                pageLoaded = false
+                requeueEverything()
+            }
             flushPendingUpdates()
             return
         }

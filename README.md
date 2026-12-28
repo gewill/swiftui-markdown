@@ -54,6 +54,26 @@ struct ContentView: View {
 }
 ```
 
+### Remote images
+
+The preview treats the text as untrusted. Raw HTML is reduced to formatting
+elements, no script in a document runs, and nothing opens unless a link is
+followed.
+
+Images from the web are not loaded by default either: that would tell their
+server when the text is read. A blocked image is replaced by its description,
+linking to the original. To load them:
+
+```swift
+Markdown(content: $mdStr)
+  .markdownAllowsRemoteImages()
+```
+
+### Opening the first preview faster
+
+The preview page is reused from one preview to the next. Call
+`Markdown.prewarm()` when an editor appears to have it ready for the first one.
+
 ### `.markdownStyle()`
 
 Setting markdown related styles.
@@ -92,6 +112,18 @@ Markdown(content: $mdStr)
       codeFontFamily: "\"SF Mono\", Menlo, monospace"
     )
   )
+```
+
+#### Text size
+
+Set `scalesWithTextSize` to let the text follow the reader's text size setting.
+`fontSize` is then the size at the default setting. Limit the range the way you
+would for any SwiftUI view:
+
+```swift
+Markdown(content: $mdStr)
+  .markdownStyle(MarkdownStyle(fontSize: 17, scalesWithTextSize: true))
+  .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 ```
 
 #### App bundled fonts

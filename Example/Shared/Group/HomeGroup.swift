@@ -64,5 +64,6 @@ struct HomeGroup: View {
         """
     var body: some View {
         Markdown(content: $mdStr)
+            .markdownAllowsRemoteImages()
     }
 }

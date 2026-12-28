@@ -1,0 +1,1044 @@
+import SwiftUI
+import WebKit
+import XCTest
+@testable import Markdown
+
+/// These drive the real page in a web view: what matters is what WebKit does
+/// with a document, which the text of a script cannot show.
+@MainActor
+final class PreviewPageTests: XCTestCase {
+    override func tearDown() async throws {
+        PreviewPage.discardSpare()
+    }
+
+    // MARK: - Content arrives intact
+
+    func testAnyTextReachesThePage() async throws {
+        let view = try await makeView()
+        let documents = [
+            #"ends with a backslash\"#,
+            #"escaped \` backtick"#,
+            "template ${value} and {braces}",
+            "line\u{2028}separator \u{2029} and \u{0} null",
+            "emoji 👩‍👩‍👧 and 全角　空格",
+            #"</script> "quotes" 'single'"#
+        ]
+        for (index, document) in documents.enumerated() {
+            view.setContent(document + "\n\nmarker\(index)")
+            try await wait(view, "root.textContent.includes('marker\(index)')")
+        }
+        view.setContent("template ${value} and {braces}")
+        try await wait(view, "root.textContent.trim() === 'template ${value} and {braces}'")
+    }
+
+    func testLatestTextWinsWhenUpdatesOverlap() async throws {
+        let view = try await makeView()
+        for index in 0...50 {
+            view.setContent(String(repeating: "word ", count: 2000) + "end\(index).")
+        }
+        try await wait(view, "root.textContent.includes('end50.')")
+    }
+
+    // MARK: - Documents cannot act
+
+    func testDocumentsCannotRunScripts() async throws {
+        let view = try await makeView()
+        let documents = [
+            #"a\`;window.pwned=1;//"#,
+            #"<img src="x" onerror="window.pwned=1">"#,
+            "<script>window.pwned=1</script>",
+            #"<svg onload="window.pwned=1"><animate onbegin="window.pwned=1" attributeName="x"/></svg>"#,
+            #"<details open ontoggle="window.pwned=1">x</details>"#,
+            #"<iframe srcdoc="<script>parent.pwned=1</script>"></iframe>"#,
+            #"<math><mtext><table><mglyph><style><img src=x onerror="window.pwned=1"></style></mglyph></table></mtext></math>"#,
+            #"<meta http-equiv="refresh" content="0;url=https://example.com">"#
+        ]
+        for (index, document) in documents.enumerated() {
+            view.setContent(document + "\n\nmarker\(index)")
+            try await wait(view, "root.textContent.includes('marker\(index)')")
+            try await Task.sleep(nanoseconds: 50_000_000)
+            let ran = try await evaluate(view, "'pwned' in window")
+            XCTAssertEqual(ran, "false", document)
+            let leftovers = try await evaluate(view, """
+            [...root.querySelectorAll('*')].filter(e => ['script','iframe','style','meta','object','embed','form']
+                .includes(e.localName) || [...e.attributes].some(a => a.name.startsWith('on'))).length
+            """)
+            XCTAssertEqual(leftovers, "0", document)
+        }
+    }
+
+    func testScriptLinksLoseTheirAddress() async throws {
+        let view = try await makeView()
+        view.setContent("""
+        [a](javascript:alert(1)) <a href="java&#x09;script:alert(1)">b</a> <a href="data:text/html,x">c</a> \
+        [kept](https://example.com/)
+        """)
+        try await wait(view, "root.textContent.includes('kept')")
+
+        let links = try await evaluate(view, "[...root.querySelectorAll('a[href]')].map(a => a.href).join()")
+        XCTAssertEqual(links, "https://example.com/")
+    }
+
+    /// The policy has to hold without the sanitizer in front of it.
+    func testPolicyBlocksWhatTheSanitizerWouldMiss() async throws {
+        let view = try await makeView()
+        _ = try await evaluate(view, """
+        (window.blocked = [], document.addEventListener('securitypolicyviolation', e => blocked.push(e.effectiveDirective)),
+        root.innerHTML = '<img src="http://127.0.0.1:9/x.png"><iframe src="http://127.0.0.1:9/"></iframe>' +
+            '<img src="data:," onerror="window.pwned=1">', 1)
+        """)
+        // The frame never gets that far: the navigation itself is refused.
+        try await wait(view, "['img-src', 'script-src-attr'].every(d => blocked.includes(d))")
+        let ran = try await evaluate(view, "'pwned' in window")
+        XCTAssertEqual(ran, "false")
+    }
+
+    func testRemoteImagesBecomeLinksUnlessAllowed() async throws {
+        let view = try await makeView()
+        view.setContent("![A cat](https://example.invalid/cat.png) ![dot](data:image/gif;base64,R0lGODlhAQABAAAAACw=)")
+        try await wait(view, "root.querySelectorAll('img').length === 1")
+        let link = try await evaluate(view, "(a => a.textContent + ' ' + a.href)(root.querySelector('a.markdown-blocked-image'))")
+        XCTAssertEqual(link, "A cat https://example.invalid/cat.png")
+
+        // Turning it on reloads the page and replays the document.
+        view.setAllowsRemoteImages(true)
+        try await wait(view, "root.querySelectorAll('img').length === 2")
+    }
+
+    func testOnlyFollowedLinksLeaveThePreview() throws {
+        let web = try XCTUnwrap(URL(string: "https://example.com"))
+        let page = PreviewResources.pageURL(allowsRemoteImages: false)
+        let footnote = try XCTUnwrap(URL(string: page.absoluteString + "#note"))
+        let other = try XCTUnwrap(URL(string: "other.md", relativeTo: page))
+
+        XCTAssertEqual(MarkdownWebView.policy(for: web, type: .linkActivated, isMainFrame: true), .open(web))
+        XCTAssertEqual(MarkdownWebView.policy(for: web, type: .other, isMainFrame: true), .cancel)
+        XCTAssertEqual(MarkdownWebView.policy(for: web, type: .other, isMainFrame: false), .cancel)
+        XCTAssertEqual(MarkdownWebView.policy(for: page, type: .other, isMainFrame: true), .allow)
+        XCTAssertEqual(MarkdownWebView.policy(for: footnote, type: .linkActivated, isMainFrame: true), .cancel)
+        XCTAssertEqual(MarkdownWebView.policy(for: other.absoluteURL, type: .linkActivated, isMainFrame: true), .cancel)
+        XCTAssertEqual(MarkdownWebView.policy(for: nil, type: .linkActivated, isMainFrame: true), .cancel)
+    }
+
+    func testOnlyBundledFilesAreServed() throws {
+        func data(_ path: String) throws -> Data? {
+            PreviewResources.data(for: try XCTUnwrap(URL(string: "markdown-preview://preview" + path)))?.data
+        }
+        XCTAssertNotNil(try data("/main.js"))
+        XCTAssertNotNil(try data("/fonts/KaTeX_Main-Regular.woff2"))
+        XCTAssertNil(try data("/../../../etc/hosts"))
+        XCTAssertNil(try data("/%2e%2e/%2e%2e/Info.plist"))
+        XCTAssertNil(try data("/fonts/registered/99999.ttf"))
+        XCTAssertNil(PreviewResources.data(for: URL(fileURLWithPath: "/etc/hosts")))
+    }
+
+    // MARK: - Partial updates
+
+    /// Every edit must leave the page as if the document had been rendered whole.
+    func testPartialUpdatesMatchAFullRender() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            let seed = 7;
+            const random = n => {
+                seed = (seed + 0x6D2B79F5) | 0;
+                let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+                t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+                return ((t ^ (t >>> 14)) >>> 0) % n;
+            };
+            const blocks = ['# Title', 'Plain text here', 'Text\n===', '- a\n- b', '- a\n\n- b', '  - nested', '1. one\n2. two',
+                '> quote', '> - in quote', '```js\nlet a\n\n# not a title\n```', '```', '~~~', '````\n```\n\ntext\n````',
+                '    indented', '\tcode', '- x\n  ```\n  y\n  ```', '|a|b|\n|-|-|\n|1|2|', '---', '***', '[ref]', '[ref]: https://a.b',
+                'note[^1]', '[^1]: text', '<div>', '</div>', '<!--', '-->', '　', '全角　文字', '- [ ] todo', '**bold', 'end**',
+                '`` a ``', '```inline```', '1986. year', '\\', '$$', '`KaTeX:a_1`', '```KaTeX\na\n\n- b\n```', '&amp; <b>x</b>', '   ```', '+ plus', '* star', '`$a^2$`',
+                '\uFEFF---', '\uFEFF# T', '\u00a0', '\f', '\v', '\u2028', '\0', '===', '* * *', ':-', '|x', '`open', 'close`', '>', '-', '1.', '#', '    ', '`a\nb`'];
+            const pick = () => blocks[random(blocks.length)];
+            const gaps = ['\n\n', '\n\n', '\n\n', '\n', '\n \t\n', '\n\n\n', '\r\n\r\n'];
+            const compact = html => html.replace(/\s+/g, ' ').replace(/> </g, '><').trim();
+            const whole = text => { const e = document.createElement('div');
+                e.append(markdownPage.parse(text)); return compact(e.innerHTML); };
+            let cutDocuments = 0;
+            for (let round = 0; round < 400; round++) {
+                // Raw HTML and definitions turn cutting off, so leave them out of most rounds.
+                const isPlain = round % 4 !== 0;
+                const next = () => { let b; do b = pick(); while (isPlain && /<|\]:|\[\^|-->/.test(b)); return b; };
+                let parts = Array.from({ length: 3 + random(12) }, next);
+                const join = () => parts.map(p => p + gaps[isPlain ? random(6) : random(7)]).join('');
+                let text = join();
+                for (let edit = 0; edit < 4; edit++) {
+                    // Pieces as small as they can be, so every possible cut is made.
+                    markdownPage.render(text, 1);
+                    if ((markdownCuts(text) || []).length) cutDocuments += 1;
+                    const actual = compact(root.innerHTML), expected = whole(text);
+                    if (actual !== expected) return JSON.stringify({ round, edit, text, actual, expected }).slice(0, 3000);
+                    const at = random(text.length);
+                    text = [() => text.slice(0, at) + next() + text.slice(at), () => text.slice(0, at) + text.slice(at + random(20)),
+                        () => text + gaps[random(6)] + next(), () => next() + '\n\n' + text][random(4)]();
+                }
+            }
+            return cutDocuments > 400 ? 'same' : 'only ' + cutDocuments + ' documents were cut';
+        })()
+        """#)
+        XCTAssertEqual(result, "same")
+    }
+
+    /// Diaries often hold lines of nothing but a full-width space. Markdown does
+    /// not count those as blank, so the paragraph goes on.
+    func testFullWidthSpaceIsNotABlankLine() async throws {
+        let view = try await makeView()
+        let cuts = try await evaluate(view, #"[markdownCuts('a\n　\nb').length, markdownCuts('a\n \t\nb').length].join()"#)
+        XCTAssertEqual(cuts, "0,1")
+    }
+
+    func testAnEditLeavesTheRestOfThePageAlone() async throws {
+        let view = try await makeView()
+        let paragraphs = (0..<200).map { "Paragraph \($0) " + String(repeating: "text ", count: 20) }
+        view.setContent(paragraphs.joined(separator: "\n\n"))
+        try await wait(view, "root.querySelectorAll('p').length === 200")
+        _ = try await evaluate(view, "(window.before = [...root.querySelectorAll('p')], 1)")
+
+        var edited = paragraphs
+        edited[100] += "edited"
+        view.setContent(edited.joined(separator: "\n\n"))
+        try await wait(view, "root.textContent.includes('edited')")
+
+        let replaced = try await evaluate(view, "[...root.querySelectorAll('p')].filter((p, i) => p !== before[i]).length")
+        XCTAssertEqual(replaced, "1")
+    }
+
+    func testCopyButtonCopiesTheCode() async throws {
+        let view = try await makeVisibleView()
+        view.setContent("```swift\nlet a = 1\n```")
+        try await wait(view, "!!root.querySelector('pre .copied')")
+        let copied = try await evaluate(view, """
+        (() => { let text; const copy = window.copyTextToClipboard; window.copyTextToClipboard = (t, done) => { text = t; done(true); };
+        root.querySelector('.copied').click(); window.copyTextToClipboard = copy;
+        return text + '|' + root.querySelector('.copied').classList.contains('active'); })()
+        """)
+        XCTAssertEqual(copied, "let a = 1\n|true")
+    }
+
+    func testBrokenFormulaDoesNotStopThePreview() async throws {
+        let view = try await makeView()
+        view.setContent("before\n\n`KaTeX:\\frac{`\n\nafter")
+        try await wait(view, "root.textContent.includes('before') && root.textContent.includes('after')")
+        let shown = try await evaluate(view, "root.textContent.includes('\\\\frac{')")
+        XCTAssertEqual(shown, "true", "what was typed stays visible")
+    }
+
+    // MARK: - Selection
+
+    func testTextCanBeSelectedButControlsCannot() async throws {
+        let view = try await makeView()
+        view.setContent("words\n\n```\ncode\n```\n\n`KaTeX:a`")
+        try await wait(view, "!!root.querySelector('.copied') && !!root.querySelector('.katex')")
+        let styles = try await evaluate(view, """
+        ['p', 'code', '.copied', '.katex-mathml', '.katex-html'].map(s =>
+            getComputedStyle(root.querySelector(s)).webkitUserSelect).join()
+        """)
+        XCTAssertEqual(styles, "text,text,none,none,text")
+    }
+
+    /// The page's own menu can reload it, which would lose the document.
+    func testMenuOnlyOpensOnASelection() async throws {
+        let view = try await makeView()
+        view.setContent("words")
+        try await wait(view, "root.textContent.includes('words')")
+        let opens = try await evaluate(view, """
+        (() => { const opens = () => root.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        const before = opens(); getSelection().selectAllChildren(root); return [before, opens()].join(); })()
+        """)
+        XCTAssertEqual(opens, "false,true")
+    }
+
+    // MARK: - Style
+
+    #if !os(OSX)
+    func testFontSizeFollowsTheTextSizeSetting() {
+        let style = MarkdownStyle(fontSize: 17, scalesWithTextSize: true)
+        for category in [ContentSizeCategory.extraSmall, .large, .extraExtraExtraLarge] {
+            // The size a native view gives the same font.
+            let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(category))
+            let native = UIFontMetrics(forTextStyle: .body)
+                .scaledFont(for: .systemFont(ofSize: 17), compatibleWith: traits).pointSize
+            XCTAssertEqual(style.resolved(for: category).fontSize, Int(native.rounded()))
+        }
+        XCTAssertEqual(style.resolved(for: .large).fontSize, 17)
+        XCTAssertEqual(MarkdownStyle(scalesWithTextSize: true).resolved(for: .large).fontSize, 16)
+        XCTAssertEqual(MarkdownStyle(fontSize: 17).resolved(for: .extraExtraExtraLarge).fontSize, 17, "off by default")
+    }
+    #endif
+
+    func testStyleReachesThePage() async throws {
+        let view = try await makeView()
+        view.setMarkdownStyle(MarkdownStyle(padding: 10, paddingTop: 3, fontSize: 21))
+        view.setTheme(.dark)
+        let probe = """
+        [root.style.paddingTop, root.style.paddingLeft, document.documentElement.style.getPropertyValue('--markdown-font-size'),
+        document.documentElement.dataset.colorMode].join()
+        """
+        var applied = try await evaluate(view, probe)
+        XCTAssertEqual(applied, "3px,10px,21px,dark")
+
+        view.setMarkdownStyle(MarkdownStyle(padding: 10))
+        applied = try await evaluate(view, probe)
+        XCTAssertEqual(applied, "10px,10px,,dark", "what a style leaves out is cleared")
+    }
+
+    /// Removing what could cover the page must not take formulas apart.
+    func testStylesOfFormulasAreKept() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            const formulas = ['\\frac{a}{b}', '\\sqrt[3]{x+\\frac12}', '\\sum_{i=1}^n i', '\\begin{pmatrix}a&b\\\\c&d\\\\e&f\\end{pmatrix}', '\\begin{array}{c|c:c}a&b&c\\\\\\hline d&e&f\\end{array}',
+                '\\overbrace{a+b}^{n}', '\\hat{x}\\vec{y}\\widehat{abc}', '\\left(\\frac{\\frac ab}{c}\\right)', '\\cancel{x}\\boxed{y}', '\\xrightarrow[a]{bcd}', '\\colorbox{red}{x}\\color{blue}y',
+                '\\int_0^\\infty e^{-x}dx', '\\underline{ab}\\overline{cd}', '\\rule{2em}{1em}', '\\begin{cases}a\\\\b\\end{cases}', '\\Huge x \\tiny y', '\\not= \\mathrlap{/}b', '\\tag{1} x', '\\stackrel{a}{b}', '\\phase{x}', '\\angl n'];
+            for (const formula of formulas) {
+                const source = '`KaTeX:' + formula + '`';
+                const kept = document.createElement('div'), all = document.createElement('div');
+                kept.append(markdownPage.parse(source));
+                all.innerHTML = markdown.default(source);
+                const styles = element => Array.from(element.querySelectorAll('.katex [style]'), e => Array.from(e.style, n => n + ':' + e.style.getPropertyValue(n)).join());
+                const [a, b] = [styles(kept), styles(all)];
+                if (!b.length && !/tiny|hat|left|not|tag/.test(formula)) return 'no styles: ' + formula;
+                const index = b.findIndex((style, i) => style !== a[i]);
+                if (index >= 0) return JSON.stringify([formula, b[index], a[index]]);
+            }
+            return 'kept';
+        })()
+        """#)
+        XCTAssertEqual(result, "kept")
+    }
+
+    /// A document looks the same however it came to be what it is, also when it
+    /// holds more macros than are allowed.
+    func testLimitOfMacrosDoesNotDependOnEdits() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            const all = [0, 1, 2, 3, 4].map(i => '```KaTeX\n\\def\\a{' + 'x'.repeat(100) + '}' + '\\a'.repeat(150) + '\n```\n\n' + `word${i} `.repeat(330) + '\n\n');
+            const errors = () => Array.from(root.querySelectorAll('.katex, .katex-error'), element => element.className === 'katex' ? '.' : 'E').join('');
+            const texts = [all, all.slice(4), all.slice(1), all, [...all.slice(0, 3), 'tail\n\n'], [...all.slice(0, 3), 'tail\n\n', ...all.slice(3)]];
+            const shown = texts.map(text => { markdownPage.render(text.join('')); return errors(); }).join(' ');
+            // Nor does typing below them take them all apart again.
+            markdownPage.render(all.join('') + 'end');
+            const formula = root.querySelector('.katex');
+            markdownPage.render(all.join('') + 'end of it');
+            return formula === root.querySelector('.katex') ? shown : 'rendered again';
+        })()
+        """#)
+        XCTAssertEqual(result, "....E . .... ....E ... ....E")
+    }
+
+    /// The parser takes any code that starts with "katex" for a formula, and any
+    /// link with ".mov" somewhere in it for a film.
+    func testCodeAndLinksStayWhatTheyAre() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            const cases = [['`katex.min.css`', '<p><code>katex.min.css</code></p>'], ['[policy](https://www.movember.com/a)', '<p><a href="https://www.movember.com/a">policy</a></p>'],
+                ['<code>katex b</code>', '<code>katex b</code>'], ['<kept-code>x</kept-code>', 'x']];
+            for (const [text, wanted] of cases) {
+                markdownPage.render(text);
+                if (!root.innerHTML.includes(wanted)) return JSON.stringify([text, root.innerHTML]);
+            }
+            markdownPage.render('```\nkatex a\n```\n\n`KaTeX:x` `katex:y`\n\n```KaTeX\nz\n```');
+            if (root.querySelectorAll('.katex').length !== 3 || !root.querySelector('pre').textContent.includes('katex a')) return root.innerHTML;
+            // Macros work as often as anyone would use them by hand.
+            markdownPage.render('```KaTeX\n\\newcommand{\\norm}[1]{\\lVert #1 \\rVert} ' + '\\norm{\\norm{x}} + '.repeat(200) + '1\n```');
+            if (root.querySelector('.katex-error') || root.querySelector('.katex-html').textContent.split('∥').length !== 801) return 'macros ' + root.innerHTML.slice(0, 300);
+            // Every row of a long formula has its own place.
+            markdownPage.render('```KaTeX\n\\begin{aligned}\n' + Array.from({ length: 400 }, (_, i) => 'a &= ' + i).join(' \\\\\n') + '\n\\end{aligned}\n```');
+            const rows = new Set(Array.from(root.querySelectorAll('.katex-html .mord'), element => element.textContent === 'a' && Math.round(element.getBoundingClientRect().top)));
+            return rows.size > 400 ? 'kept' : 'rows ' + rows.size;
+        })()
+        """#)
+        XCTAssertEqual(result, "kept")
+    }
+
+    // MARK: - Hostile documents
+
+    func testNothingCanCoverThePage() async throws {
+        let view = try await makeVisibleView()
+        let result = try await evaluate(view, """
+        (() => {
+            if (!document.elementFromPoint(200, 100)) return 'nothing to hit';
+            // Classes of the formula stylesheet place things as well.
+            markdownPage.render('<span class="katex"><a class="halfarrow-left" style="top:0;left:0;width:100%;height:100%" href="https://example.org"></a></span>\\n\\n' + 'text\\n\\n'.repeat(60));
+            for (let y = 100; y < 800; y += 100) if (document.elementFromPoint(200, y)?.closest('a')) return 'class';
+            for (const [name, element] of [['class', 'div'], ['Class', 'p'], ['className', 'span']]) {
+                markdownPage.render('<' + element + '><a class="halfarrow-left" style="height:100vh" href="#a">x</a></' + element + '><!--rehype:' + name + '=katex-->\\n\\n' + 'text\\n\\n'.repeat(60));
+                if (root.querySelector('.katex')) return 'comment ' + name;
+            }
+            const reaches = ['<a href="https://example.org"><svg width="1" height="1" overflow="visible"><rect x="-3000" y="-3000" width="9000" height="9000" fill="transparent"/></svg></a>',
+                '<a href="https://example.org"><svg class="octicon" width="10" height="10"><rect x="-5000" y="-5000" width="10000" height="10000" fill="transparent"/></svg></a>',
+                '[`KaTeX:\\\\smash{\\\\rule[-90em]{90em}{90em}}`](https://example.org)', '[`KaTeX:\\\\hspace{-50em}\\\\smash{\\\\rule[-90em]{90em}{90em}}`](https://example.org)'];
+            for (const link of reaches) {
+                markdownPage.render('text\\n\\n'.repeat(5) + link + '\\n\\n' + 'text\\n\\n'.repeat(60));
+                if (!root.querySelector('a')) return 'missing ' + link;
+                for (const p of Array.from(root.querySelectorAll('p')).filter(p => p.textContent === 'text').slice(0, 15)) {
+                    const rect = p.getBoundingClientRect();
+                    if (document.elementFromPoint(20, rect.top + rect.height / 2)?.closest('a')) return link;
+                }
+            }
+            markdownPage.render('<a href="https://example.org"><math><mi mathsize="3000px" mathcolor="transparent">x</mi></math></a>');
+            if (root.scrollHeight > 100) return 'math';
+            const covers = ['position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:9999', 'position:absolute;inset:0', 'display:block;height:9999px;margin-top:-9999px',
+                'transform:scale(99);display:inline-block', 'float:left;width:100%;height:2000px;margin:-1000px'];
+            for (const style of covers) for (const holder of ['', 'katex']) {
+                markdownPage.render('<span class="' + holder + '"><a href="https://example.org" style="' + style + '"><b style="' + style + '"></b></a></span>\\n\\n' + 'text\\n\\n'.repeat(60));
+                for (let y = 100; y < 800; y += 100) if (document.elementFromPoint(200, y)?.closest('a')) return holder + style;
+            }
+            markdownPage.render('<i style="color:red;position:fixed">x</i><script>secret</script><iframe>secret</iframe><textarea>secret</textarea>');
+            return root.querySelector('i').getAttribute('style') + root.textContent.trim();
+        })()
+        """)
+        XCTAssertEqual(result, "color: red;x")
+    }
+
+    /// Someone who writes about a tag must not lose what follows it.
+    func testUnclosedTagsAreText() async throws {
+        let view = try await makeVisibleView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            const tags = ['select', 'style', 'script', 'title', 'textarea', 'template', 'object', 'iframe', 'noscript', 'details', 'svg', 'math', 'video', 'rp', 'xmp', 'plaintext'];
+            for (const tag of tags) for (const text of [`one <${tag}> two\n\nthree`, `<${tag}>\ntwo\n\nthree`, `- <${tag}> two\n\nthree`, `|<${tag}> two|\n|-|\n\nthree`]) {
+                markdownPage.render(text);
+                const shown = root.innerText;
+                if (![`<${tag}>`, 'two', 'three'].every(word => shown.includes(word))) return JSON.stringify([text, root.innerHTML]);
+            }
+            const cases = [['<!-- one\n\ntwo', '<!-- one two'], ['one <!-- two --> three', 'one three'], ['`<select>`\n\none', '<select> one'], ['one <style>two</style> three', 'one three'],
+                ['one <select title="</select>"> two\n\nthree', 'one <select title="</select>"> two three'], ['<details><select></details></select> one\n\ntwo', '<details><select></details></select> one two'],
+                ['<select><title></select></title> one\n\ntwo', '<select> one two'], ['a[^1]\n\n[^1]: <details><select></details></select> one', 'a1 Footnotes <details><select></details></select> one ↩'],
+                ['<div title="one\ntwo\n\nthree', '<div title="one two three'], ['<div>\none <!-- two\n</div>\n\nthree', 'one <!-- two three'], ['a <select>b</select> c', 'a c'],
+                ['<col>\n\n# one\n\ntwo', 'one two'], ['<div x=a\u00a0y="><select>">\n\none', '<select>"> one'], ['<tr><td>one\n\ntwo', 'one two'],
+                ['a[^1] b[^2]\n\n[^1]: <textarea><select></textarea> one\n[^2]: two', 'a1 b2 Footnotes <textarea><select></textarea> one ↩ two ↩'],
+                ['<a title="<select>">one</a>\n\ntwo', 'one two'], ['<div title=\'>\' a=b"c>one</div>\n\ntwo', 'one two'],
+                ['<details><summary>one</summary>\n\n- two</details>\n\nthree', 'one three'], ['<details><summary>one</summary>\n\ntwo\n\n</details>\n\nthree <details> four', 'one three <details> four'],
+                ['one <details><summary>two</summary>\n\nthree\n\n</details>\n\nfour', 'one two four'], ['one <select> two\n\nthree\n\n</select> four', 'one <select> two three four'],
+                ['one <textarea><title></textarea> two\n\nthree', 'one two three'], ['one **<textarea>**<title></textarea> two\n\nthree', 'one <title> two three'],
+                ['one **<select> two** <b>three</b>\n\nfour', 'one <select> two three four'], ['one **<select>two** three</select> four', 'one four'], ['one <title><textarea></title> two <textarea> <b>three</b>', 'one two <textarea> <b>three</b>'],
+                ['a <textarea>one<input value=two>three\n\n<b>four</b>', 'a <textarea>one<input value=two>three four'], ['a **<title>** one <b>two</b>\n\nthree', 'a <title> one <b>two</b> three'],
+                ['<textarea>one <input value="two"> three', '<textarea>one <input value="two"> three'], ['a[^1]\n\n[^1]: <textarea><input value=two></textarea>', 'a1 Footnotes <textarea><input value=two></textarea> ↩']];
+            for (const [text, wanted] of cases) {
+                markdownPage.render(text);
+                const shown = root.innerText.replace(/\s+/g, ' ').trim();
+                if (shown !== wanted) return JSON.stringify([text, shown]);
+            }
+            return 'kept';
+        })()
+        """#)
+        XCTAssertEqual(result, "kept")
+    }
+
+    /// Finding out that a tag never ends must not take longer for each of them.
+    func testManyUnclosedTagsTakeLinearTime() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            const slow = [];
+            for (const part of ['<select>', '<select ', '<a b="', "<a b='c", '<style>', '<div>\n<style>', '<!--', '<!-- a --', '<a =', '</select>', '<?', '<A', '<title></select>', '<textarea>x', '<details><select></details></select>']) {
+                const text = '<div>\n' + part.repeat(20000 / part.length);
+                const start = performance.now();
+                markdownPage.render(text);
+                if (performance.now() - start > 2000) slow.push(part + (performance.now() - start));
+            }
+            for (const lines of ['1-99999999999', '99999999999-1', '1-99999999999,'.repeat(5000) + '1', '1-30000000{0}0', '1, 2-99999999999']) {
+                const start = performance.now();
+                markdownPage.render('```js {' + lines + '}\na\nb\n```');
+                if (root.querySelectorAll('.highlight-line').length !== (lines.includes('{') ? 0 : 2) || performance.now() - start > 2000) slow.push(lines.slice(0, 20));
+            }
+            // Every way to write a formula, and a macro of one very long letter.
+            for (const text of ['```math\nY\n```', '<span class="math-inline">Y</span>', '<b>Y</b><!--rehype:class=math-inline-->', '```KaTeX\nY\n```',
+                '<pre><code class="language-math">x</code>Y</pre>']) {
+                markdownPage.render(text.replace('Y', 'x'.repeat(30000)));
+                if (root.querySelector('.katex') || root.textContent.trim().length < 30000) slow.push(text);
+                markdownPage.render(text.replace('Y', 'x'.repeat(19900)));
+                if (!text.startsWith('<') && !root.querySelector('.katex')) slow.push('short ' + text);
+            }
+            for (const text of ['```KaTeX\nx' + '\u3000'.repeat(20200) + '\n```']) {
+                markdownPage.render(text);
+                if (root.querySelector('.katex')) slow.push(text.slice(0, 30));
+            }
+            for (const text of ['```KaTeX\n' + 'x^2%aaaaaaaaaaaaaa\n'.repeat(1000) + '```', '<pre><code class="math-inline">x^2</code>' + 'y'.repeat(20500) + '</pre>']) {
+                markdownPage.render(text);
+                if (!root.querySelector('.katex')) slow.push('not long ' + text.slice(0, 30));
+            }
+            markdownPage.render('```js\nx' + '\n'.repeat(9999) + '\n```');
+            if (root.querySelector('.code-line')) slow.push('empty lines');
+            markdownPage.render('```KaTeX\n\\def\\a{\\verb|' + 'x'.repeat(700) + '|}' + '\\a'.repeat(100) + '\n```');
+            if (!root.querySelector('.katex-error')) slow.push('verb');
+            for (const count of [1000, 1001]) {
+                const lines = Array.from({ length: count }, (_, index) => `let a = ${index};`).join('\n');
+                markdownPage.render('```js\n' + lines + '\n```');
+                const isColored = root.querySelector('.token') !== null;
+                if (isColored !== (count === 1000) || root.querySelector('code').textContent.trim() !== lines) return `${count} lines ${isColored}`;
+            }
+            const big = { table: '|' + 'a|'.repeat(2000) + '\n|' + '-|'.repeat(2000) + '\n' + '|\n'.repeat(2000), code: '```js\n' + 'a\n'.repeat(20000) + '```',
+                macro: '```KaTeX\n\\def\\a{' + 'x'.repeat(5000) + '}' + '\\a'.repeat(1000) + '\n```', growing: '```KaTeX\n\\def\\a#1{\\a{#1#1}}\\a{x}\n```',
+                macros: ('```KaTeX\n\\def\\a{' + 'x'.repeat(100) + '}' + '\\a'.repeat(150) + '\n```\n\n').repeat(100), formula: '```KaTeX\n' + 'a'.repeat(90000) + '\n```' };
+            for (const [name, text] of Object.entries(big)) {
+                const start = performance.now();
+                markdownPage.render(text);
+                if (performance.now() - start > 5000 || !root.textContent.includes('a')) slow.push(name + (performance.now() - start));
+            }
+            return slow.length ? JSON.stringify(slow) : 'fast';
+        })()
+        """#)
+        XCTAssertEqual(result, "fast")
+    }
+
+    func testCopyButtonCopiesWhatIsSeen() async throws {
+        let view = try await makeVisibleView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            let copied;
+            window.copyTextToClipboard = text => { copied = text; };
+            const cases = [['```js\nlet a = 1;\n\n  b("2")\n```', 'let a = 1;\n\n  b("2")\n'], ['    a\n\n    b', 'a\n\nb\n'], ['```katex\nx+y\n```', 'x+y'],
+                ['<pre><code>ls<details><summary></summary>; rm</details></code></pre>', 'ls'], ['<pre><code>ls<ruby><rp>; rm</rp></ruby></code></pre>', 'ls'],
+                ['<pre><code>ls<span class="katex"><annotation>rm</annotation></span></code></pre>', 'lsrm'],
+                ['<pre><code>ls</code><details><summary></summary><code>KaTeX:rm</code></details></pre>', 'ls'], ['<pre><code>ls <code>KaTeX:x</code></code></pre>', 'ls x'],
+                ['```KaTeX\nls\\% % rm\n```', 'ls%'], ['<pre><span class="math-inline">ls % ; rm</span></pre>', 'ls'], ['```KaTeX\n\\def\\x{rm}ls\n```', 'ls']];
+            // The parts of a formula stand on lines of their own.
+            const shape = (text, isFormula) => isFormula ? text.replace(/[\s\u200b]+/g, '') : text.trimEnd();
+            for (const [text, wanted] of cases) {
+                copied = null;
+                markdownPage.render(text);
+                root.querySelector('.copied')?.click();
+                const isFormula = /katex|math/i.test(text);
+                if (shape(copied, isFormula) !== shape(wanted, isFormula)) return JSON.stringify([text, copied, root.innerHTML]);
+            }
+            return 'same';
+        })()
+        """#)
+        XCTAssertEqual(result, "same")
+    }
+
+    /// The host has to be able to look at a link before it is followed.
+    func testLinksAskTheHost() async throws {
+        var opened = [URL]()
+        let action = OpenURLAction { url in
+            opened.append(url)
+            return .handled
+        }
+        let view = try await makeView()
+        view.openURL = action
+        view.setContent("[go](https://example.org/a)")
+        try await wait(view, "root.querySelector('a') !== null")
+        _ = try await evaluate(view, "root.querySelector('a').click()")
+        for _ in 0..<200 where opened.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(opened, [URL(string: "https://example.org/a")])
+    }
+
+    #if os(OSX)
+    func testLinkHandlerComesFromTheEnvironment() async throws {
+        var opened = [URL]()
+        let action = OpenURLAction { url in
+            opened.append(url)
+            return .handled
+        }
+        let host = NSHostingView(rootView: Markdown(content: .constant("text")).environment(\.openURL, action))
+        host.frame = CGRect(x: 0, y: 0, width: 300, height: 300)
+        host.layoutSubtreeIfNeeded()
+        func find(_ view: NSView) -> MarkdownWebView? {
+            (view as? MarkdownWebView) ?? view.subviews.lazy.compactMap(find).first
+        }
+        let view = try XCTUnwrap(find(host))
+        view.openURL(try XCTUnwrap(URL(string: "https://example.org")))
+        for _ in 0..<100 where opened.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(opened.count, 1)
+    }
+    #endif
+
+    func testCopyButtonCannotBeMisled() async throws {
+        let view = try await makeVisibleView()
+        let result = try await evaluate(view, """
+        (() => {
+            let copied = '';
+            copyTextToClipboard = text => { copied = text; };
+            markdownPage.render('<pre><div class="copied">copy</div><code>ls</code><annotation style="display:none">hidden</annotation></pre>');
+            root.querySelector('svg').parentElement.click();
+            const all = [copied];
+            for (const text of ['<pre><code>ls</code><span class="katex" hidden><annotation>other</annotation></span></pre>', '<pre>ls</pre>', '```KaTeX\\na^2\\n```']) {
+                copied = '';
+                markdownPage.render(text);
+                root.querySelector('.copied').click();
+                all.push(copied.trim());
+            }
+            return all.map(text => text.replace(/\\s+/g, ' ').trim()).join() + root.querySelectorAll('[hidden]').length;
+        })()
+        """)
+        XCTAssertEqual(result, "copy ls hidden,ls other,ls,a 20")
+    }
+
+    /// Controls in a form, and named images, hide properties behind their names.
+    func testNamesInADocumentDoNotBreakThePage() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, """
+        (() => {
+            for (const text of ['<form><input name="replaceWith">a</form>', '<form><input id="childNodes"><input id="localName">b</form>',
+                '<img name="createElement" src="data:image/png;base64,AA">c', '<form><form><input name="attributes">d</form></form>']) {
+                markdownPage.render(text);
+                if (typeof document.createElement !== 'function' || root.querySelector('form,input,[name]') ||
+                    root.textContent.includes('<')) return text;
+            }
+            return root.textContent.trim();
+        })()
+        """)
+        XCTAssertEqual(result, "d")
+    }
+
+    func testNothingIsLogged() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, "['log','warn','error','info','debug'].every(name => String(console[name]) === '() => {}')")
+        XCTAssertEqual(result, "true")
+    }
+
+    func testBlockedVideoLinksToTheOriginal() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, """
+        (() => { markdownPage.render('[说明](https://example.org/movie.mp4)');
+        return root.querySelector('a').textContent + root.querySelector('a').href + root.querySelectorAll('video').length; })()
+        """)
+        XCTAssertEqual(result, "说明https://example.org/movie.mp40")
+    }
+
+    /// Whatever goes wrong, the previous document must not stand in for this one.
+    func testUnrenderableDocumentIsShownAsText() async throws {
+        let view = try await makeView()
+        view.setContent("first")
+        try await wait(view, "root.textContent.includes('first')")
+        _ = try await evaluate(view, "(window.original = markdown.default, markdown.default = () => { throw new Error() })")
+        view.setContent("a < *b*")
+        try await wait(view, "root.textContent === 'a < *b*'")
+        _ = try await evaluate(view, "(markdown.default = window.original)")
+        view.setContent("*c*")
+        try await wait(view, "root.innerHTML.trim() === '<p><em>c</em></p>'")
+    }
+
+    /// Otherwise the preview would load and crash for as long as it is shown.
+    func testDocumentThatEndsTheProcessIsShownAsText() async throws {
+        let view = try await makeView()
+        let webView = try XCTUnwrap(view.page?.webView)
+        guard webView.responds(to: NSSelectorFromString("_webProcessIdentifier")) else { throw XCTSkip("cannot find the process") }
+        webView.configuration.userContentController.addUserScript(WKUserScript(source: """
+        const original = markdownPage.render;
+        markdownPage.render = source => { if (source.includes('trap')) for (;;); original(source); };
+        """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        view.webViewWebContentProcessDidTerminate(webView)
+        view.setContent("fine")
+        try await wait(view, "root.innerHTML.includes('<p>fine</p>')")
+        view.setContent("a *trap*")
+        for _ in 0..<2 {
+            // The page is up and at it.
+            try await Task.sleep(nanoseconds: 1_500_000_000)
+            let process = try XCTUnwrap(webView.value(forKey: "_webProcessIdentifier") as? Int32)
+            XCTAssertGreaterThan(process, 1)
+            kill(process, SIGKILL)
+        }
+        try await wait(view, "root.textContent === 'a *trap*'")
+        view.setContent("*fine*")
+        try await wait(view, "root.innerHTML.trim() === '<p><em>fine</em></p>'")
+    }
+
+    /// As a navigation, a jump would leave part of the document in the address.
+    func testFootnotesJumpWithoutNavigating() async throws {
+        // Without a window the page has no height, and scrolls right back.
+        let view = try await makeVisibleView()
+        view.setContent("a[^private]\n\n" + String(repeating: "line\n\n", count: 200) + "[^private]: note")
+        try await wait(view, "root.querySelector('.footnotes') !== null")
+        // On iOS a scroll is undone while the scroll view still learns the size.
+        try await Task.sleep(nanoseconds: 300_000_000)
+        _ = try await evaluate(view, "root.querySelector('sup a').click()")
+        try await wait(view, "scrollY > 1000")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let stays = try await evaluate(view, "scrollY > 1000")
+        XCTAssertEqual(stays, "true")
+        let place = try await evaluate(view, "location.href + history.length")
+        XCTAssertEqual(place, "markdown-preview://preview/index.html1")
+        view.setContent("[go](#end)\n\n" + String(repeating: "line\n\n", count: 200) + "<a name=\"end\">end</a>")
+        try await wait(view, "root.querySelector('a[name]') !== null")
+        _ = try await evaluate(view, "scrollTo(0, 0)")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        _ = try await evaluate(view, "root.querySelector('a').click()")
+        try await wait(view, "scrollY > 1000")
+        let cleared = try await evaluate(view, "(history.replaceState(null, '', '#private'), markdownPage.clear(), location.href)")
+        XCTAssertEqual(cleared, "markdown-preview://preview/index.html")
+    }
+
+    func testPageThatLoadsAgainGetsTheDocumentBack() async throws {
+        let view = try await makeView()
+        view.setContent("still here")
+        try await wait(view, "root.textContent.includes('still here')")
+        view.page?.load()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        try await wait(view, "root.textContent.includes('still here')")
+    }
+
+    // MARK: - Reading position
+
+    func testResizingAtTheTopStaysThere() async throws {
+        let view = try await makeVisibleView()
+        view.setContent("<div>" + String(repeating: "short<br>", count: 20) + "</div>\n\n" + String(repeating: "text\n\n", count: 100))
+        try await wait(view, "root.querySelectorAll('p').length === 100")
+        try await Task.sleep(nanoseconds: 200_000_000)
+        view.frame.size.height = 400
+        view.layoutIfNeededForTests()
+        try await wait(view, "innerHeight <= 400")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let offset = try await evaluate(view, "scrollY")
+        XCTAssertEqual(offset, "0")
+    }
+
+    /// A picture or a font moves the text when it arrives, long after it was asked for.
+    func testLateContentKeepsThePlace() async throws {
+        let view = try await makeVisibleView()
+        let words = String(repeating: "some words ", count: 40)
+        view.setContent("![](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)\n\n" + String(repeating: words + "\n\n", count: 60))
+        try await wait(view, "root.querySelectorAll('p').length === 61")
+        // Newer systems do some of this by themselves.
+        _ = try await evaluate(view, "(document.documentElement.style.overflowAnchor = 'none', root.querySelectorAll('p')[30].scrollIntoView())")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let place = "Math.abs(root.querySelectorAll('p')[30].getBoundingClientRect().top) < 3"
+        let height = try await evaluate(view, "document.documentElement.scrollHeight")
+        _ = try await evaluate(view, """
+        root.querySelector('img').src = \(tallPicture)
+        """)
+        try await wait(view, "document.documentElement.scrollHeight > \(height) + 1500")
+        try await wait(view, place)
+
+        // On iOS the scroll view has to catch up before the next change.
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let wide = try await evaluate(view, "document.documentElement.scrollHeight")
+        view.setMarkdownStyle(MarkdownStyle(fontFamily: "Probe", fontFaces: [MarkdownFontFace(fontFamily: "Probe", source: .fileURL(typewriterFont))]))
+        try await wait(view, "document.fonts.check('16px Probe') && Math.abs(document.documentElement.scrollHeight - \(wide)) > 200")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        try await wait(view, place)
+    }
+
+    /// A page that gets shorter than where it stands is pulled up by WebKit.
+    func testShrinkingContentKeepsThePlace() async throws {
+        let view = try await makeVisibleView()
+        view.setContent("![](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)\n\n" + String(repeating: "text\n\n", count: 60))
+        try await wait(view, "root.querySelectorAll('p').length === 61")
+        _ = try await evaluate(view, "root.querySelector('img').style.height = '3000px'")
+        try await wait(view, "document.documentElement.scrollHeight > 3000")
+        _ = try await evaluate(view, "scrollTo(0, 1e6)")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        _ = try await evaluate(view, "root.querySelector('img').style.height = '100px'")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let place = try await evaluate(view, "scrollY > 100 && scrollY + innerHeight + 2 > document.documentElement.scrollHeight")
+        XCTAssertEqual(place, "true")
+    }
+
+    /// What arrives further down in the same paragraph leaves the text alone.
+    func testLateContentBelowDoesNotMoveThePage() async throws {
+        let view = try await makeVisibleView()
+        let picture = "![](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)"
+        view.setContent(String(repeating: "line  \n", count: 100) + picture + "  \n" + String(repeating: "line  \n", count: 100))
+        try await wait(view, "root.querySelector('img') !== null")
+        _ = try await evaluate(view, "scrollTo(0, 700)")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let height = try await evaluate(view, "document.documentElement.scrollHeight")
+        _ = try await evaluate(view, "root.querySelector('img').src = \(tallPicture)")
+        try await wait(view, "document.documentElement.scrollHeight > \(height) + 1500")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let offset = try await evaluate(view, "Math.abs(scrollY - 700) < 2")
+        XCTAssertEqual(offset, "true")
+    }
+
+    /// Until a font or a picture has arrived, the page goes where the reader goes.
+    func testJumpBeforeLateContentIsKept() async throws {
+        let view = try await makeVisibleView()
+        let picture = "![](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)"
+        view.setContent(picture + "\n\n" + String(repeating: "text\n\n", count: 60) + "[go](#end)\n\n" + String(repeating: "text\n\n", count: 60)
+            + "<a name=\"end\">end</a>\n\n" + String(repeating: "text\n\n", count: 60))
+        try await wait(view, "root.querySelector('a[name]') !== null")
+        _ = try await evaluate(view, "root.querySelector('a[href]').scrollIntoView()")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        // A font that stays on its way.
+        _ = try await evaluate(view, """
+        (Object.defineProperty(document.fonts, 'ready', { value: new Promise(() => {}) }), document.fonts.dispatchEvent(new Event('loading')))
+        """)
+        _ = try await evaluate(view, "root.querySelector('a[href]').click()")
+        // In the same frame as the jump, and again once it has been seen.
+        for _ in 0..<2 {
+            let height = try await evaluate(view, "document.documentElement.scrollHeight")
+            _ = try await evaluate(view, "root.querySelector('img').src = \(tallPicture), root.querySelector('img').style.height = (root.querySelector('img').offsetHeight + 2000) + 'px'")
+            try await wait(view, "document.documentElement.scrollHeight > \(height) + 1500")
+            try await Task.sleep(nanoseconds: 500_000_000)
+            let place = try await evaluate(view, "Math.abs(root.querySelector('a[name]').getBoundingClientRect().top) < 3")
+            XCTAssertEqual(place, "true")
+        }
+    }
+
+    /// A picture between the link and where it leads moves only the link.
+    func testJumpUpIsKept() async throws {
+        let view = try await makeVisibleView()
+        let texts = String(repeating: "text\n\n", count: 20)
+        let picture = "![](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)"
+        view.setContent(texts + "<a name=\"top\">top</a>\n\ntext\n\n" + picture + "\n\n" + texts + "[back](#top)\n\n" + texts + texts + texts)
+        try await wait(view, "root.querySelector('a[name]') !== null")
+        _ = try await evaluate(view, "root.querySelector('a[href]').scrollIntoView()")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        _ = try await evaluate(view, "(root.querySelector('a[href]').click(), root.querySelector('img').style.height = '900px')")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let place = try await evaluate(view, "Math.abs(root.querySelector('a[name]').getBoundingClientRect().top) < 3")
+        XCTAssertEqual(place, "true")
+    }
+
+    /// The same where the target is in no block, and the picture right below it.
+    func testJumpIntoRawHTMLIsKept() async throws {
+        let view = try await makeVisibleView()
+        let texts = String(repeating: "text\n\n", count: 60)
+        view.setContent("[go](#t)\n\n" + texts + "<section><a id=\"t\">target</a><br><img src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\"></section>\n\n" + texts + texts)
+        try await wait(view, "root.querySelector('#t') !== null")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        _ = try await evaluate(view, "root.querySelector('a[href]').click()")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        _ = try await evaluate(view, "root.querySelector('img').style.height = '2000px'")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let place = try await evaluate(view, "root.querySelector('#t').getBoundingClientRect().top")
+        XCTAssertLessThan(abs(try XCTUnwrap(Double(place))), 5)
+    }
+
+    /// Paragraphs that take up no space are looked at once, not on every frame.
+    func testManyEmptyParagraphsAreSkipped() async throws {
+        let view = try await makeVisibleView()
+        view.setContent(String(repeating: "word ", count: 6000) + "\n\n" + String(repeating: "<p></p>\n", count: 10000) + "\n\nend")
+        try await wait(view, "root.querySelectorAll('p').length > 10000")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let calls = try await evaluate(view, #"""
+        (() => {
+            scrollTo(0, 1500);
+            takeReadingPosition();
+            takeReadingPosition();
+            const original = Element.prototype.getBoundingClientRect;
+            let calls = 0;
+            Element.prototype.getBoundingClientRect = function () { calls += 1; return original.call(this); };
+            takeReadingPosition();
+            Element.prototype.getBoundingClientRect = original;
+            return calls;
+        })()
+        """#)
+        XCTAssertLessThan(try XCTUnwrap(Int(calls)), 60)
+    }
+
+    /// Raw HTML may hold its text in elements that are no blocks of Markdown, or
+    /// right next to them.
+    func testPlaceInRawHTMLIsKept() async throws {
+        let view = try await makeVisibleView()
+        let lines = (0..<200).map { "line\($0)" }.joined(separator: "<br>\n")
+        for text in ["<section>\n\(lines)\n</section>", "<div>a</div>\n\(lines)"] {
+            view.setContent(text)
+            try await wait(view, "root.textContent.includes('line199')")
+            let top = "document.caretRangeFromPoint(innerWidth / 2, 12).startContainer.textContent.trim()"
+            _ = try await evaluate(view, "scrollTo(0, document.documentElement.scrollHeight / 2)")
+            try await Task.sleep(nanoseconds: 500_000_000)
+            let before = try await evaluate(view, top)
+            _ = try await evaluate(view, "keepReadingPosition(() => { root.style.fontSize = '32px'; })")
+            try await Task.sleep(nanoseconds: 300_000_000)
+            let after = try await evaluate(view, top)
+            _ = try await evaluate(view, "root.style.fontSize = ''")
+            XCTAssertTrue(before.hasPrefix("line"), before)
+            XCTAssertLessThanOrEqual(abs((Int(before.dropFirst(4)) ?? 0) - (Int(after.dropFirst(4)) ?? 999)), 1, "\(before) became \(after)")
+        }
+    }
+
+    func testClosedDetailsBelowATallParagraphAreMeasuredOnce() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            const many = (word, n) => (word + '\n\n').repeat(n);
+            markdownPage.render(many('p', 1000) + 'long '.repeat(3000) + '\n\n<details><summary>s</summary>\n\n' + many('p', 999) + '</details>');
+            const tall = root.querySelectorAll('p')[1000];
+            scrollTo(0, tall.getBoundingClientRect().top + 1000);
+            let count = 0;
+            const measure = Element.prototype.getBoundingClientRect;
+            keepReadingPosition(() => {});
+            Element.prototype.getBoundingClientRect = function () { count += 1; return measure.call(this); };
+            keepReadingPosition(() => {});
+            Element.prototype.getBoundingClientRect = measure;
+            return count < 100 ? 'few' : count;
+        })()
+        """#)
+        XCTAssertEqual(result, "few")
+    }
+
+    func testClosedDetailsAreMeasuredOnce() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, """
+        (() => {
+            const text = n => Array.from({ length: n }, (_, i) => 'p' + i).join('\\n\\n');
+            markdownPage.render(text(50) + '\\n\\n<details><summary>s</summary>\\n\\n' + text(3000) + '\\n\\n</details>\\n\\n' + text(50));
+            return root.querySelectorAll('p').length;
+        })()
+        """)
+        XCTAssertEqual(result, "3100")
+        try await Task.sleep(nanoseconds: 200_000_000)
+        let counts = try await evaluate(view, """
+        (() => {
+            let count = 0;
+            const measure = Element.prototype.getBoundingClientRect;
+            Element.prototype.getBoundingClientRect = function () { count += 1; return measure.call(this); };
+            keepReadingPosition(() => {}); count = 0; keepReadingPosition(() => {});
+            Element.prototype.getBoundingClientRect = measure;
+            return count < 100;
+        })()
+        """)
+        XCTAssertEqual(counts, "true")
+    }
+
+    func testOpeningDetailsKeepsThePlace() async throws {
+        let view = try await makeVisibleView()
+        view.setContent("<details><summary>s</summary>\n\n" + String(repeating: "inside\n\n", count: 300) + "</details>\n\n"
+            + String(repeating: "after\n\n", count: 300))
+        try await wait(view, "root.querySelectorAll('p').length === 600")
+        _ = try await evaluate(view, "scrollTo(0, 1)")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        _ = try await evaluate(view, "root.querySelector('details').open = true")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        // Keeping the old anchor would follow the paragraph that moved away.
+        view.frame.size.width = 300
+        view.layoutIfNeededForTests()
+        try await wait(view, "innerWidth === 300")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let top = try await evaluate(view, "scrollY < 200")
+        XCTAssertEqual(top, "true")
+    }
+
+    // MARK: - Reuse
+
+    func testPageIsReusedWithoutTheDocument() async throws {
+        let view = try await makeView()
+        let page = try XCTUnwrap(view.page)
+        view.setContent("private words &privateName; ![](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)")
+        try await wait(view, "root.textContent.includes('private')")
+
+        view.dismantle()
+        XCTAssertNil(view.page)
+        for _ in 0..<200 where PreviewPage.spare == nil { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(PreviewPage.spare === page)
+        let left = try await evaluate(page, "document.documentElement.innerHTML.includes('private')")
+        XCTAssertEqual(left, "false")
+        let searched = try await evaluate(page, "RegExp.input + RegExp.lastMatch + RegExp.leftContext")
+        XCTAssertEqual(searched, "", "the text of the last search is kept as well")
+
+        let next = MarkdownWebView(frame: .zero)
+        XCTAssertTrue(next.page === page)
+        XCTAssertNil(PreviewPage.spare)
+        next.setContent("second")
+        try await wait(next, "root.textContent.trim() === 'second'")
+    }
+
+    func testClosedPreviewsAreReleased() async throws {
+        weak var released: WKWebView?
+        do {
+            let view = try await makeView()
+            released = view.page?.webView
+            view.setContent("text")
+        }
+        for _ in 0..<200 where released != nil { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertNil(released)
+    }
+
+    func testCrashReplaysEverything() async throws {
+        let view = try await makeView()
+        view.setTheme(.dark)
+        view.setContent("still here")
+        let webView = try XCTUnwrap(view.page?.webView)
+        view.webViewWebContentProcessDidTerminate(webView)
+        XCTAssertFalse(view.pageLoaded)
+        try await wait(view, "root.textContent.includes('still here') && document.documentElement.dataset.colorMode === 'dark'")
+    }
+
+    // MARK: - Helpers
+
+    private func makeView() async throws -> MarkdownWebView {
+        let view = MarkdownWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+        for _ in 0..<2000 where !view.pageLoaded { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertTrue(view.pageLoaded, "the page never became ready")
+        return view
+    }
+
+    private let tallPicture = #""data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='2000'/%3E""#
+
+    /// Any font that is not on the system will do.
+    private let typewriterFont = URL(
+        fileURLWithPath: Bundle.module.path(forResource: "web", ofType: "bundle")! + "/fonts/KaTeX_Typewriter-Regular.woff2")
+
+    /// A view in a window. Elsewhere WebKit does not draw, and a page that is not
+    /// drawn has no scroll events. The window is transparent and lets clicks pass.
+    private func makeVisibleView() async throws -> MarkdownWebView {
+        let view = try await makeView()
+        #if os(OSX)
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0.01
+        window.ignoresMouseEvents = true
+        window.contentView?.addSubview(view)
+        window.orderFrontRegardless()
+        // Draw even behind other windows, or while the screen is locked.
+        let setting = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
+        if let webView = view.page?.webView, webView.responds(to: setting) {
+            typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+            unsafeBitCast(webView.method(for: setting), to: Setter.self)(webView, setting, false)
+        }
+        addTeardownBlock { @MainActor in window.close() }
+        #else
+        let window = UIWindow(frame: view.frame)
+        window.addSubview(view)
+        window.isHidden = false
+        addTeardownBlock { @MainActor in window.isHidden = true }
+        #endif
+        _ = try await evaluate(view, "requestAnimationFrame(() => { window.isDrawn = true; })")
+        for _ in 0..<200 {
+            if try await evaluate(view, "window.isDrawn === true") == "true" {
+                // The page settles into its size before it reports anything.
+                try await Task.sleep(nanoseconds: 300_000_000)
+                return view
+            }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let state = try await evaluate(view, "document.visibilityState")
+        throw XCTSkip("\(state): the page is not drawn here, so it cannot be scrolled by hand")
+    }
+
+    private func evaluate(_ view: MarkdownWebView, _ expression: String) async throws -> String {
+        try await evaluate(XCTUnwrap(view.page), expression)
+    }
+
+    private func evaluate(_ page: PreviewPage, _ expression: String) async throws -> String {
+        let script = "(() => { const root = document.getElementById('__markdown_preview__'); return String(\(expression)); })()"
+        return try await withCheckedThrowingContinuation { continuation in
+            page.webView.evaluateJavaScript(script) { value, error in
+                if let error = error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume(returning: value as? String ?? "")
+                }
+            }
+        }
+    }
+
+    private func wait(
+        _ view: MarkdownWebView, _ condition: String, file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        for _ in 0..<1000 {
+            if view.pageLoaded, (try? await evaluate(view, condition)) == "true" { return }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTFail("never became true: \(condition)", file: file, line: line)
+    }
+}
+
+private extension MarkdownWebView {
+    func layoutIfNeededForTests() {
+        #if os(OSX)
+        layoutSubtreeIfNeeded()
+        #else
+        layoutIfNeeded()
+        #endif
+    }
+}

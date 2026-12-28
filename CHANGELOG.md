@@ -13,7 +13,75 @@ adds on top of that baseline.
 
 ## [Unreleased]
 
+### Security
+
+- A document can no longer run scripts. Its text was pasted into a script with
+  hand-written escaping, which `` \` `` broke out of, and raw HTML went onto the
+  page unfiltered, so `<img onerror>` ran too. Text is now passed as a JSON
+  string, HTML is reduced to an allowlist, and a Content-Security-Policy lets
+  only the package's own scripts run.
+- A document can no longer open anything by itself. An `<iframe>` was enough to
+  launch the browser; now only following a link does.
+- **Behaviour change.** Images from the web are not loaded unless the host opts
+  in with `.markdownAllowsRemoteImages()`. They are replaced by their
+  description, linking to the original.
+- The debug warning about calls before the page is ready no longer prints the
+  document.
+- Following a link to the preview's own page no longer replaces the document.
+- The renderer's console output is turned off, since it quotes the document.
+- Nothing in a document can be laid over the rest of it. A pasted link could
+  cover the whole preview, so inline styles are limited to the look of the text,
+  drawings and linked formulas are cut off at their edges, and MathML in raw
+  HTML is reduced to its text.
+- The copy button copies what the block shows. It could be made to copy more.
+- Links go through the environment's `openURL`, as documented. A handler set by
+  the host was never asked.
+
+### Added
+
+- `markdownAllowsRemoteImages(_:)`.
+- `Markdown.prewarm()`, which loads a page ahead of the first preview.
+- `MarkdownStyle.scalesWithTextSize`, which makes the text follow the reader's
+  text size setting. Off by default.
+- Text in the preview can be selected and copied. Only code could be before.
+
+### Changed
+
+- Closing a preview keeps its page, without the document, for the next one, and
+  drops it on a memory warning. Reopening a 1,000-character preview went from
+  about 580 ms to 20 ms (iPhone 17 simulator, iOS 27.3, 14 MB font).
+- Fonts are served to the web view as files instead of being base64-encoded into
+  a script. With the same font every opening used to stall the main thread for
+  about 135 ms. Now only the first one can, and the rest take a single frame.
+- An edit renders and replaces only the part of the document around it. Changing
+  one word in 100,000 characters went from about 260 ms to 17 ms. Documents with
+  raw HTML, footnotes, link definitions or nested fences are still rendered
+  whole.
+- Updates that arrive while a render is running are merged into one that follows
+  it, so a long document no longer lags behind the typing.
+- The reading position is found by binary search instead of measuring every
+  block above the viewport on each frame.
+
+- What takes the renderer quadratic time or worse has a limit. Code of more than
+  1,000 lines is shown without colours, tables of more than 100,000 cells do not
+  fill up short rows, formulas of more than 20,000 characters are shown as code,
+  and macros that expand to more than that are an error.
+- KaTeX fonts ship as woff2 only, which every supported system reads. The
+  package's resources went from 2.4 MB to 1.6 MB.
+
 ### Fixed
+
+- Text that ends in a backslash, or contains `` \` ``, renders. The preview used
+  to keep showing the previous text.
+- Closed previews are released. Every one of them used to stay in memory.
+- Text after a tag that is never closed, as in "a `<select>` menu" without the
+  backticks, no longer disappears. Such a tag is shown as text.
+- A link whose address contains ".mov" or ".mp4" keeps its text, and code that
+  starts with "katex" is a formula only if it says `KaTeX:`.
+- A document that ends the web content process twice in a row is shown as plain
+  text. It was loaded again, without an end.
+- The passage being read stays in place when the preview is resized, when its
+  font changes, and when a picture above it arrives.
 
 - The example's KaTeX page shows the syntax of a formula block and renders
   `\hat{\theta}`. The syntax block printed stray backslashes, which are not

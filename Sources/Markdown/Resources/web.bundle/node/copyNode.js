@@ -1,9 +1,8 @@
-function copyElement(randomid) {
+function copyElement() {
   return {
     type: 'element',
     tagName: 'div',
     properties: {
-      onclick: `copied(this, '${randomid}')`,
       className: 'copied',
     },
     children: [

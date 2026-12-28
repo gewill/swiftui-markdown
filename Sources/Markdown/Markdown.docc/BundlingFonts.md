@@ -8,8 +8,8 @@ A font stack in ``MarkdownStyle/fontFamily`` can only name fonts the web view
 can already see. To use one your app bundles, describe its files with
 ``MarkdownFontFace`` so the preview installs them first.
 
-Each file is read and embedded as a data URL, so the web view never has to
-reach across bundle boundaries. `ttf`, `otf`, `woff` and `woff2` are supported;
+The preview serves each file to its web view, so a face can come from any bundle
+or directory the app can read. `ttf`, `otf`, `woff` and `woff2` are supported;
 `woff2` is the smallest.
 
 ### One file

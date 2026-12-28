@@ -10,9 +10,9 @@ import SwiftUI
 
 /// Where a font file comes from.
 ///
-/// The file is read and embedded into the preview as a data URL, so the web
-/// view never has to reach across bundle boundaries to load it. Only local
-/// files are supported; a remote URL is ignored.
+/// The preview serves the file to its web view, so it can be in any bundle or
+/// directory the app can read. Only local files are supported; a remote URL is
+/// ignored.
 public enum MarkdownFontSource: Hashable {
     /// A file on disk, for example one the app downloaded or generated.
     case fileURL(URL)
@@ -139,6 +139,14 @@ public struct MarkdownStyle: Hashable {
     public var fontFamily: String?
     /// The body font size, in points.
     public var fontSize: Int?
+    /// Whether the text grows and shrinks with the reader's text size setting.
+    ///
+    /// ``fontSize`` is then the size at the system's default setting, and scales
+    /// the way body text does. The preview takes the setting from the
+    /// environment, so a limit such as `.dynamicTypeSize(...DynamicTypeSize.xxxLarge)`
+    /// applies to it as well. It has no effect on macOS, which has no such
+    /// setting.
+    public var scalesWithTextSize: Bool = false
     /// The body line height, as a multiple of the font size.
     public var lineHeight: Double?
     /// The font stack for code, in CSS `font-family` syntax.
@@ -164,7 +172,8 @@ public struct MarkdownStyle: Hashable {
         fontSize: Int? = nil,
         lineHeight: Double? = nil,
         codeFontFamily: String? = nil,
-        fontFaces: [MarkdownFontFace] = []
+        fontFaces: [MarkdownFontFace] = [],
+        scalesWithTextSize: Bool = false
     ) {
         self.padding = padding
         self.paddingTop = paddingTop
@@ -173,9 +182,36 @@ public struct MarkdownStyle: Hashable {
         self.paddingRight = paddingRight
         self.fontFamily = fontFamily
         self.fontSize = fontSize
+        self.scalesWithTextSize = scalesWithTextSize
         self.lineHeight = lineHeight
         self.codeFontFamily = codeFontFamily
         self.fontFaces = fontFaces
+    }
+}
+
+// MARK: - Text size
+
+extension MarkdownStyle {
+    /// The body size in marked.css, for a style that does not set one.
+    private static let defaultFontSize = 16
+
+    /// This style with the size it has at the given text size setting.
+    func resolved(for sizeCategory: ContentSizeCategory) -> MarkdownStyle {
+        #if os(OSX)
+        return self
+        #else
+        guard scalesWithTextSize else {
+            return self
+        }
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(sizeCategory))
+        // Not scaledValue, which rounds to pixels and can end up a point larger
+        // than native text on a 2x screen.
+        let font = UIFont.systemFont(ofSize: CGFloat(fontSize ?? Self.defaultFontSize))
+        let size = UIFontMetrics(forTextStyle: .body).scaledFont(for: font, compatibleWith: traits).pointSize
+        var style = self
+        style.fontSize = Int(size.rounded())
+        return style
+        #endif
     }
 }
 

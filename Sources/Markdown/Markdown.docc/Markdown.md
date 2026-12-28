@@ -59,10 +59,30 @@ Font stacks use CSS `font-family` syntax, so fallbacks are written the way they
 are on the web. Changing the style on a preview that is already on screen
 updates it in place.
 
+Set ``MarkdownStyle/scalesWithTextSize`` to let the text follow the reader's
+text size setting.
+
 ### Light and dark
 
 The preview follows the environment's colour scheme. To pin it, pass one to
 ``Markdown/Markdown/init(content:theme:)``.
+
+### Remote content
+
+The preview treats the text as untrusted. Raw HTML is reduced to formatting
+elements, no script in a document runs, and nothing opens unless a link is
+followed.
+
+Images from the web are not loaded either, since that would tell their server
+when the text is read. Each is replaced by its description, linking to the
+original. Allow them with ``SwiftUICore/View/markdownAllowsRemoteImages(_:)``.
+
+### Opening faster
+
+Loading the preview page takes longer than rendering most documents, so a page
+is kept for the next preview when one closes. Its document is removed first. To
+have the first preview open as quickly, call ``Markdown/Markdown/prewarm()``
+when one is likely to follow.
 
 ## Topics
 
@@ -70,6 +90,7 @@ The preview follows the environment's colour scheme. To pin it, pass one to
 
 - ``Markdown/Markdown``
 - ``SwiftUICore/View/markdownStyle(_:)``
+- ``SwiftUICore/View/markdownAllowsRemoteImages(_:)``
 
 ### Styling
 

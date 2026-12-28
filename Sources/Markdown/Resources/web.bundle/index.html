@@ -1,6 +1,10 @@
 <!DOCTYPE html>
 <html lang="en" data-color-mode="light">
 <head>
+  <meta charset="utf-8">
+  <!-- Only the package's own files load, and only its own scripts run. The
+       scheme handler adds remote images to img-src when the host allows them. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src markdown-preview:; style-src markdown-preview: 'unsafe-inline'; font-src markdown-preview:; img-src data:; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="initial-scale=1">
   <title>Markdown Preview</title>
   <link rel="stylesheet" href="marked.css">
@@ -12,10 +16,35 @@
       user-select: none;
       -webkit-user-select: none;
       min-height: 100%;
+      /* reading-position.js does this, on every system. */
+      overflow-anchor: none;
     }
 
+/* Text can be selected and copied; the space around it cannot. */
 #__markdown_preview__ {
-    cursor: default;
+  -webkit-user-select: text;
+  user-select: text;
+}
+/* The copy button, and the hidden MathML that repeats every formula. */
+.markdown-body pre .copied, .markdown-body .katex-mathml {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.markdown-body .markdown-copying .katex-mathml {
+  display: none;
+}
+
+/* A formula can draw outside its box, and a link around it would reach just as
+   far. Clipping it does not move it. */
+.markdown-body a .katex {
+  display: inline-block;
+  clip-path: inset(-0.2em);
+}
+
+/* marked.css lets these draw outside their frame. */
+.markdown-body svg.octicon {
+  overflow: hidden !important;
 }
 
 /* The web view is transparent so the host app's background shows through.
@@ -67,10 +96,13 @@
     display: block;
 }
 
-.markdown-body pre code {
-  -webkit-user-select: text;
-  user-select: text;
-  cursor: text;
+.markdown-body .markdown-blocked-image {
+  padding: 0 .4em;
+  border: 1px dashed var(--color-border-default);
+  border-radius: 5px;
+}
+.markdown-body .markdown-blocked-image:empty {
+  display: none;
 }
 .markdown-body pre[class*="language-"] {
   position: relative;
@@ -80,9 +112,13 @@
 </head>
 <body>
     <div id="__markdown_preview__" class="markdown-body"></div>
+    <script type="text/javascript" src="./quiet.js"></script>
     <script type="text/javascript" src="./markdown.min.js"></script>
     <script type="text/javascript" src="./node/copyNode.js"></script>
     <script type="text/javascript" src="./copy.js"></script>
+    <script type="text/javascript" src="./sanitize.js"></script>
+    <script type="text/javascript" src="./blocks.js"></script>
     <script type="text/javascript" src="./main.js"></script>
+    <script type="text/javascript" src="./reading-position.js"></script>
 </body>
 </html>
