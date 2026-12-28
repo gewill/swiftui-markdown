@@ -63,9 +63,10 @@ text size setting.
 
 ### Formulas
 
-Use paired `$$` within text, or put the delimiters on separate lines for a
-display formula. A single `$` stays text. Delimiters in code and unfinished
-blocks stay readable. The KaTeX-prefixed code syntax continues to work.
+Use paired `$$` within text. A formula in a paragraph of its own is centered.
+For a multiline formula, put the delimiters on separate lines. A single `$`
+stays text. Delimiters in code and unfinished blocks stay readable. The
+KaTeX-prefixed code syntax continues to work.
 
 ```markdown
 Euler: $$e^{i\pi} + 1 = 0$$

@@ -59,9 +59,10 @@ struct ContentView: View {
 
 ### Formulas
 
-Use paired `$$` for formulas within text. Put the delimiters on their own
-lines for a display formula. A single `$` stays text, as do delimiters inside
-code and unclosed blocks. The existing KaTeX code syntax also works.
+Use paired `$$` for formulas within text. A formula in a paragraph of its
+own is centered. For a multiline formula, put each delimiter on its own line.
+A single `$`, prices such as `$$100$$` in text, code and unclosed blocks stay
+readable. The existing KaTeX code syntax also works.
 
 ```markdown
 Euler’s identity is $$e^{i\pi} + 1 = 0$$

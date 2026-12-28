@@ -27,6 +27,31 @@ test('dollar formulas are opt-in and leave single dollars and code alone', () =>
   assert.ok(render('$$\nx\n$$\n\n$$\nunfinished\n\n# kept').endsWith('<h1>kept</h1>'));
 });
 
+test('standalone formulas display and ordinary dollar prose stays literal', () => {
+  assert.ok(render('$$a_1$$').includes('katex-display'));
+  assert.ok(render('$$面积=长×宽$$').includes('katex-display'));
+  assert.ok(!render('before $$a_1$$ after').includes('katex-display'));
+  for (const source of [
+    '花了$$，又花了$$', '人均 $$100$$ 元', 'cost $$5-$$10 today',
+    '$$I am here$$', '$$\nDear diary 100% sure, tell nobody\n$$',
+    'price: $$~$$$', '$$$x$$$', 'T$$T T$$T', 'cd $$HOME/$$USER',
+    '$$ plain **text** $$', '$$\nTo be or not to be\n$$', 'myapp://x/$$id$$'
+  ]) {
+    assert.equal(render(source), dom.window.markdown.default(source), source);
+  }
+  assert.ok(render('花了 $$，还有 $$x_1$$').includes('katex'));
+});
+
+test('dollar delimiters stay in raw code, alt text and reference labels', () => {
+  for (const source of [
+    'a <code>$$x$$</code>', '\uFEFFa <code><b>$$x$$</b></code>', '<pre>\n\n$$x$$\n</pre>',
+    '![fee $$x$$](https://e.org/a.png)', '![fee **$$x$$**][pic]\n\n[pic]: /image',
+    '[$$a$$]\n\n[$$a$$]: https://e.org'
+  ]) assert.equal(render(source), dom.window.markdown.default(source), source);
+  const mixed = render('a <code>$$x$$</code> $$y$$');
+  assert.ok(mixed.includes('<code>$$x$$</code>') && mixed.includes('katex'));
+});
+
 test('an unfinished dollar block keeps following Markdown readable', () => {
   for (const source of ['$$\n\n## after\n\n**kept**', '> $$\n> x\n\n## after\n\n**kept**']) {
     const html = render(source);

@@ -73,7 +73,10 @@ Check the corresponding upstream revision when replacing a copy.
 [dollar-math.js](dollar-math.js) enables paired dollar formulas only when the
 preview requests `dollarFormulas`. The browser renderer API keeps its original
 default. The tokenizer accepts exactly two dollars alone on each display delimiter
-line. Unfinished blocks preserve the Markdown that follows. A possible display
+line. A paragraph containing only one formula uses display mode. The
+tokenizer leaves common prices and prose to Markdown. Test both accepted
+and rejected delimiters when changing remark-math. Unfinished blocks
+preserve the Markdown that follows. A possible display
 delimiter triggers a whole-document render so that blank lines inside the
 formula never split it. Ordinary inline formulas still allow incremental edits.
 

@@ -18,6 +18,13 @@ final class PreviewPageTests: XCTestCase {
             const documents = [
                 ['before $$x_1 + y_1$$ after', 1, 0],
                 ['$$x$$\nnext', 1, 0],
+                ['$$a_1$$', 1, 1],
+                ['$$a$$\n\ntext $$b$$', 2, 1],
+                ['花了$$，又花了$$', 0, 0],
+                ['人均 $$100$$ 元', 0, 0],
+                ['a <code>$$x$$</code> $$y$$', 1, 0],
+                ['![fee $$x$$](https://e.org/a.png)', 0, 0],
+                ['$$\nDear diary 100% sure, tell nobody\n$$\n\n$$\nx\n$$', 1, 1],
                 ['$$\nx_1\n\ny_1\n$$\n\nafter', 1, 1],
                 ['> $$\n> x\n> $$\n\nafter', 1, 1],
                 ['- $$\n  x\n  $$\n\nafter', 1, 1],

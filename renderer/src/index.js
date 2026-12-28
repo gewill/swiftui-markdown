@@ -2,7 +2,7 @@
 import { unified } from 'unified';
 import { VFile } from 'vfile';
 import parse from 'remark-parse';
-import { dollarMath } from '../dollar-math.js';
+import { dollarMath, keepLiteralCode } from '../dollar-math.js';
 import gfm from 'remark-gfm';
 import toHast from 'remark-rehype';
 import highlight from 'rehype-prism-plus';
@@ -85,6 +85,7 @@ export default function render(source = '', options = {}) {
     .use(plugins('rehype', [
       [highlight, { ignoreMissing: true, showLineNumbers }],
       raw,
+      ...(dollarFormulas && /<(?:code|pre)\b/i.test(source) ? [keepLiteralCode] : []),
       [compatibleVideo, { test: url => /\.(mp4|mov)|[?&]rehype=video/i.test(url) }],
       [attributes, { properties: 'attr', codeBlockParames: false }],
       ignore,
