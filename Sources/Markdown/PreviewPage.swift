@@ -46,6 +46,7 @@ final class PreviewPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         webView.isOpaque = false
         #endif
 
+        webView.navigationDelegate = self
         load()
     }
 
@@ -61,6 +62,8 @@ final class PreviewPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        // Ignore delayed messages from a previous image-policy page.
+        guard message.frameInfo.isMainFrame, isCurrentPage(message.frameInfo.request.url) else { return }
         if let owner = owner {
             owner.userContentController(controller, didReceive: message)
         } else if message.name == "mdPreviewDidReady" {
@@ -100,7 +103,7 @@ final class PreviewPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         page.webView.scrollView.setZoomScale(1, animated: false)
         #endif
         page.call("clear", []) { error in
-            if error == nil, spare == nil {
+            if error == nil, page.isReady, page.isCurrentPage(page.webView.url), spare == nil {
                 keep(page)
             }
         }
@@ -123,7 +126,20 @@ final class PreviewPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         #endif
     }
 
-    // While it waits, the page is its own navigation delegate.
+    func isCurrentPage(_ url: URL?) -> Bool {
+        guard let url = url else { return false }
+        let expected = PreviewResources.pageURL(allowsRemoteImages: allowsRemoteImages)
+        return url.scheme == expected.scheme && url.host == expected.host && url.path == expected.path
+    }
+
+    // A navigation can reach the delegate after its owner has detached.
+    // A waiting page has no host to handle links and may load only its own document.
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let isPageLoad = action.navigationType == .other && action.targetFrame?.isMainFrame == true
+        decisionHandler(isPageLoad && isCurrentPage(action.request.url) ? .allow : .cancel)
+    }
+
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         isReady = false
         if Self.spare === self {

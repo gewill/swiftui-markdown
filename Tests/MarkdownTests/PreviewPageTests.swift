@@ -1644,6 +1644,28 @@ final class PreviewPageTests: XCTestCase {
 
     // MARK: - Reuse
 
+    func testDetachedPageRejectsNavigationToAnotherPolicy() async throws {
+        let view = try await makeView()
+        let page = try XCTUnwrap(view.page)
+        let original = try XCTUnwrap(page.webView.url)
+        let other = PreviewResources.pageURL(allowsRemoteImages: true)
+        XCTAssertTrue(page.isCurrentPage(original))
+        XCTAssertFalse(page.isCurrentPage(other))
+
+        view.dismantle()
+        XCTAssertTrue(page.webView.navigationDelegate === page)
+        for _ in 0..<200 where PreviewPage.spare == nil { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(PreviewPage.spare === page)
+        // Exercise the waiting page's delegate without contacting an external host.
+        page.webView.load(URLRequest(url: other))
+        for _ in 0..<200 where page.webView.isLoading {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertFalse(page.webView.isLoading)
+        XCTAssertEqual(page.webView.url, original)
+        XCTAssertTrue(PreviewPage.spare === page)
+    }
+
     func testPageIsReusedWithoutTheDocument() async throws {
         let view = try await makeView()
         let page = try XCTUnwrap(view.page)
