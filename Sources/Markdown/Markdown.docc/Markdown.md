@@ -62,20 +62,6 @@ updates it in place.
 Set ``MarkdownStyle/scalesWithTextSize`` to let the text follow the reader's
 text size setting.
 
-### Formulas
-
-A formula goes between `$$`, in a line of text or on its own:
-
-```markdown
-Euler: $$e^{i\pi} + 1 = 0$$
-
-$$
-\sum_{i=1}^n i = \frac{n(n+1)}{2}
-$$
-```
-
-A single `$` is left alone, since it is usually money.
-
 ### Light and dark
 
 The preview follows the environment's colour scheme. To pin it, pass one to

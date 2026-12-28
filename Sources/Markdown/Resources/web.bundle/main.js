@@ -62,11 +62,6 @@ const markdownPage = (() => {
                 buttons.add(button);
                 node.children.push(button);
             }
-            const text = node.tagName === 'code' && node.children[0]?.value;
-            if (text && text.startsWith(displayMathMark)) {
-                node.properties.className = ['math', 'math-display'];
-                node.children[0].value = text.slice(1);
-            }
         }
     };
 
@@ -98,8 +93,7 @@ const markdownPage = (() => {
         root.replaceChildren();
     }
 
-    function renderPieces(source, pieceSize) {
-        const text = markdownMath(source);
+    function renderPieces(text, pieceSize) {
         const { head, tail, middle } = markdownPieces(pieces.map(piece => piece.source), text, pieceSize);
         const replaced = pieces.slice(head, pieces.length - tail);
         const kept = pieces.slice(pieces.length - tail);
