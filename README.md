@@ -13,11 +13,11 @@ ships an offline renderer built here with unified, remark and rehype.
 https://github.com/user-attachments/assets/63d0cfda-68f5-4aad-8ce4-a55fcfee036a
 
 <p align="center">
-  <img alt="A bundled font, Merriweather, in light and dark mode" src="https://github.com/user-attachments/assets/df7aaac6-4120-47e0-9c4a-dbeed3936197" width="600">
+  <img alt="A bundled font, Merriweather, in light and dark mode" src="https://github.com/user-attachments/assets/df7aaac6-4120-47e0-9c4a-dbeed3936197" width="600" height="607">
 </p>
 
 <p align="center">
-  <img alt="Syntax highlighting in dark mode and KaTeX in light mode" src="https://github.com/user-attachments/assets/007e8815-53eb-462b-b75b-26853cc52975" width="600">
+  <img alt="Syntax highlighting in dark mode and KaTeX in light mode" src="https://github.com/user-attachments/assets/007e8815-53eb-462b-b75b-26853cc52975" width="600" height="607">
 </p>
 
 ## Installation
