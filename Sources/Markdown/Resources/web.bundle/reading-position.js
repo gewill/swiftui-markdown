@@ -87,9 +87,13 @@
                 break;
             }
         }
-        if (!item) return;
-        const { node, offset, box } = (item.rect.top < 0 && placeWithin(item.element, item.rect)) ||
-            { node: item.element, offset: 0, box: item.rect };
+        // Raw HTML may hold its text in anything, or in nothing at all.
+        const isNear = item && item.rect.top < height / 2;
+        const place = (!isNear && placeWithin(root, root.getBoundingClientRect())) ||
+            (item && item.rect.top < 0 && placeWithin(item.element, item.rect)) ||
+            (item && { node: item.element, offset: 0, box: item.rect });
+        if (!place) return;
+        const { node, offset, box } = place;
         anchor = {
             node,
             offset,
@@ -113,7 +117,10 @@
         if (isScrolled) {
             // A page that got shorter was pulled up by that, not by the reader.
             const end = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-            distance += window.scrollY - Math.min(anchor.scrollY, end);
+            const moved = window.scrollY - Math.min(anchor.scrollY, end);
+            // Too far away to say anything about what is read now.
+            if (Math.abs(moved) > window.innerHeight) return;
+            distance += moved;
         }
         // Scrolling to the same place would still stop a page that is coasting.
         if (Math.abs(distance) >= 0.5) window.scrollTo(window.scrollX, window.scrollY + distance);
@@ -165,6 +172,10 @@
         height = window.innerHeight;
         take();
     }
+
+    /// Call after a jump, or what arrives next would still be measured from where
+    /// it started.
+    window.takeReadingPosition = resumeReading;
 
     // A new gesture takes precedence over an in-flight resize correction.
     function gestureBegan() {

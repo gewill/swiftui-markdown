@@ -320,6 +320,10 @@ final class PreviewPageTests: XCTestCase {
             // Classes of the formula stylesheet place things as well.
             markdownPage.render('<span class="katex"><a class="halfarrow-left" style="top:0;left:0;width:100%;height:100%" href="https://example.org"></a></span>\\n\\n' + 'text\\n\\n'.repeat(60));
             for (let y = 100; y < 800; y += 100) if (document.elementFromPoint(200, y)?.closest('a')) return 'class';
+            for (const [name, element] of [['class', 'div'], ['Class', 'p'], ['className', 'span']]) {
+                markdownPage.render('<' + element + '><a class="halfarrow-left" style="height:100vh" href="#a">x</a></' + element + '><!--rehype:' + name + '=katex-->\\n\\n' + 'text\\n\\n'.repeat(60));
+                if (root.querySelector('.katex')) return 'comment ' + name;
+            }
             const reaches = ['<a href="https://example.org"><svg width="1" height="1" overflow="visible"><rect x="-3000" y="-3000" width="9000" height="9000" fill="transparent"/></svg></a>',
                 '<a href="https://example.org"><svg class="octicon" width="10" height="10"><rect x="-5000" y="-5000" width="10000" height="10000" fill="transparent"/></svg></a>',
                 '[`KaTeX:\\\\smash{\\\\rule[-90em]{90em}{90em}}`](https://example.org)', '[`KaTeX:\\\\hspace{-50em}\\\\smash{\\\\rule[-90em]{90em}{90em}}`](https://example.org)'];
@@ -364,7 +368,9 @@ final class PreviewPageTests: XCTestCase {
                 ['<col>\n\n# one\n\ntwo', 'one two'], ['<div x=a\u00a0y="><select>">\n\none', '<select>"> one'], ['<tr><td>one\n\ntwo', 'one two'],
                 ['a[^1] b[^2]\n\n[^1]: <textarea><select></textarea> one\n[^2]: two', 'a1 b2 Footnotes <textarea><select></textarea> one ↩ two ↩'],
                 ['<a title="<select>">one</a>\n\ntwo', 'one two'], ['<div title=\'>\' a=b"c>one</div>\n\ntwo', 'one two'],
-                ['<details><summary>one</summary>\n\n- two</details>\n\nthree', 'one three'], ['<details><summary>one</summary>\n\ntwo\n\n</details>\n\nthree <details> four', 'one three <details> four']];
+                ['<details><summary>one</summary>\n\n- two</details>\n\nthree', 'one three'], ['<details><summary>one</summary>\n\ntwo\n\n</details>\n\nthree <details> four', 'one three <details> four'],
+                ['one <details><summary>two</summary>\n\nthree\n\n</details>\n\nfour', 'one two four'], ['one <select> two\n\nthree\n\n</select> four', 'one <select> two three four'],
+                ['<textarea>one <input value="two"> three', '<textarea>one <input value="two"> three'], ['a[^1]\n\n[^1]: <textarea><input value=two></textarea>', 'a1 Footnotes <textarea><input value=two></textarea> ↩']];
             for (const [text, wanted] of cases) {
                 markdownPage.render(text);
                 const shown = root.innerText.replace(/\s+/g, ' ').trim();
@@ -382,11 +388,16 @@ final class PreviewPageTests: XCTestCase {
         let result = try await evaluate(view, #"""
         (() => {
             const slow = [];
-            for (const part of ['<select>', '<select ', '<a b="', "<a b='c", '<style>', '<div>\n<style>', '<!--', '<!-- a --', '<a =', '</select>', '<?', '<title></select>', '<details><select></details></select>']) {
+            for (const part of ['<select>', '<select ', '<a b="', "<a b='c", '<style>', '<div>\n<style>', '<!--', '<!-- a --', '<a =', '</select>', '<?', '<A', '<title></select>', '<textarea>x', '<details><select></details></select>']) {
                 const text = '<div>\n' + part.repeat(20000 / part.length);
                 const start = performance.now();
                 markdownPage.render(text);
                 if (performance.now() - start > 2000) slow.push(part + (performance.now() - start));
+            }
+            for (const lines of ['1-99999999999', '99999999999-1', '1-99999999999,'.repeat(5000) + '1']) {
+                const start = performance.now();
+                markdownPage.render('```js {' + lines + '}\na\nb\n```');
+                if (root.querySelectorAll('.highlight-line').length !== 2 || performance.now() - start > 2000) slow.push(lines.slice(0, 20));
             }
             return slow.length ? JSON.stringify(slow) : 'fast';
         })()
@@ -649,6 +660,42 @@ final class PreviewPageTests: XCTestCase {
         }
     }
 
+    /// A picture between the link and where it leads moves only the link.
+    func testJumpUpIsKept() async throws {
+        let view = try await makeVisibleView()
+        let texts = String(repeating: "text\n\n", count: 20)
+        let picture = "![](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)"
+        view.setContent(texts + "<a name=\"top\">top</a>\n\ntext\n\n" + picture + "\n\n" + texts + "[back](#top)\n\n" + texts + texts + texts)
+        try await wait(view, "root.querySelector('a[name]') !== null")
+        _ = try await evaluate(view, "root.querySelector('a[href]').scrollIntoView()")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        _ = try await evaluate(view, "(root.querySelector('a[href]').click(), root.querySelector('img').style.height = '900px')")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let place = try await evaluate(view, "Math.abs(root.querySelector('a[name]').getBoundingClientRect().top) < 3")
+        XCTAssertEqual(place, "true")
+    }
+
+    /// Raw HTML may hold its text in elements that are no blocks of Markdown, or
+    /// right next to them.
+    func testPlaceInRawHTMLIsKept() async throws {
+        let view = try await makeVisibleView()
+        let lines = (0..<200).map { "line\($0)" }.joined(separator: "<br>\n")
+        for text in ["<section>\n\(lines)\n</section>", "<div>a</div>\n\(lines)"] {
+            view.setContent(text)
+            try await wait(view, "root.textContent.includes('line199')")
+            let top = "document.caretRangeFromPoint(innerWidth / 2, 12).startContainer.textContent.trim()"
+            _ = try await evaluate(view, "scrollTo(0, document.documentElement.scrollHeight / 2)")
+            try await Task.sleep(nanoseconds: 500_000_000)
+            let before = try await evaluate(view, top)
+            _ = try await evaluate(view, "keepReadingPosition(() => { root.style.fontSize = '32px'; })")
+            try await Task.sleep(nanoseconds: 300_000_000)
+            let after = try await evaluate(view, top)
+            _ = try await evaluate(view, "root.style.fontSize = ''")
+            XCTAssertTrue(before.hasPrefix("line"), before)
+            XCTAssertLessThanOrEqual(abs((Int(before.dropFirst(4)) ?? 0) - (Int(after.dropFirst(4)) ?? 999)), 1, "\(before) became \(after)")
+        }
+    }
+
     func testClosedDetailsBelowATallParagraphAreMeasuredOnce() async throws {
         let view = try await makeView()
         let result = try await evaluate(view, #"""
@@ -716,7 +763,7 @@ final class PreviewPageTests: XCTestCase {
     func testPageIsReusedWithoutTheDocument() async throws {
         let view = try await makeView()
         let page = try XCTUnwrap(view.page)
-        view.setContent("private words ![](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)")
+        view.setContent("private words &privateName; ![](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)")
         try await wait(view, "root.textContent.includes('private')")
 
         view.dismantle()
