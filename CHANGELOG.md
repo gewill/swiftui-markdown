@@ -13,6 +13,14 @@ adds on top of that baseline.
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-29
+
+### Fixed
+
+- Fixed an occasional jump on iOS when an image or font loaded above the
+  passage being read. The preview now records the passage as soon as scrolling
+  occurs, even if WebKit has yet to report the initial viewport height.
+
 ## [3.0.0] - 2026-12-29
 
 ### Migrating from 2.x
@@ -287,7 +295,8 @@ its own major versions.
 - `/build/` is anchored in `.gitignore`; the unanchored pattern ignored any file
   or directory with that name at any depth ([#9]).
 
-[Unreleased]: https://github.com/gewill/swiftui-markdown/compare/v3.0.0...main
+[Unreleased]: https://github.com/gewill/swiftui-markdown/compare/v3.0.1...main
+[3.0.1]: https://github.com/gewill/swiftui-markdown/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/gewill/swiftui-markdown/compare/v2.0.1...v3.0.0
 [2.0.1]: https://github.com/gewill/swiftui-markdown/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/gewill/swiftui-markdown/compare/ccf278a...v2.0.0

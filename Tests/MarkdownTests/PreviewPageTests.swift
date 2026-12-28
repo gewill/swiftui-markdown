@@ -1425,6 +1425,59 @@ final class PreviewPageTests: XCTestCase {
         XCTAssertEqual(offset, "0")
     }
 
+    func testImageGrowsInTheScrollFrame() async throws {
+        try await checkImageGrowth(initialHeight: "normal")
+    }
+
+    func testInitialViewportWithoutResize() async throws {
+        try await checkImageGrowth(initialHeight: "zeroBeforeScroll")
+        try await checkImageGrowth(initialHeight: "zeroDuringScroll")
+    }
+
+    /// A prewarmed WKWebView can report zero height until after the first
+    /// scroll, then expose the real height without dispatching resize.
+    private func checkImageGrowth(initialHeight: String) async throws {
+        let view = try await makeVisibleView()
+        let picture = "![](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)"
+        view.setContent(picture + "\n\n" + String(repeating: "text\n\n", count: 120))
+        try await wait(view, "root.querySelector('img')?.naturalHeight === 1 && innerHeight > 0")
+        _ = try await evaluate(view, """
+        (() => {
+            document.documentElement.style.overflowAnchor = 'none';
+            const target = root.querySelectorAll('p')[60];
+            const timing = '\(initialHeight)';
+            const original = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+            function restoreHeight() {
+                if (original) Object.defineProperty(window, 'innerHeight', original);
+                else delete window.innerHeight;
+            }
+            if (timing !== 'normal') {
+                Object.defineProperty(window, 'innerHeight', { configurable: true, value: 0 });
+                takeReadingPosition();
+                if (timing === 'zeroBeforeScroll') restoreHeight();
+            }
+            function grow() {
+                window.beforeImage = target.getBoundingClientRect().top;
+                if (timing === 'zeroDuringScroll') restoreHeight();
+                root.querySelector('img').style.height = '2000px';
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                    window.afterImage = target.getBoundingClientRect().top;
+                }));
+            }
+            window.addEventListener('scroll', () => {
+                if (timing === 'normal') grow();
+                else requestAnimationFrame(() => requestAnimationFrame(grow));
+            }, { once: true });
+            target.scrollIntoView();
+        })()
+        """)
+        try await wait(view, "window.afterImage !== undefined && root.querySelector('img').offsetHeight === 2000")
+        let before = try await evaluate(view, "window.beforeImage")
+        let after = try await evaluate(view, "window.afterImage")
+        XCTAssertEqual(try XCTUnwrap(Double(before)), 0, accuracy: 1, initialHeight)
+        XCTAssertLessThan(abs(try XCTUnwrap(Double(after))), 3, initialHeight)
+    }
+
     /// A picture or a font moves the text when it arrives, long after it was asked for.
     func testLateContentKeepsThePlace() async throws {
         let view = try await makeVisibleView()

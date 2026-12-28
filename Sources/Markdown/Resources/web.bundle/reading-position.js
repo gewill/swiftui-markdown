@@ -78,7 +78,10 @@
         contentHeight = root.offsetHeight;
         anchor = null;
         // At the top there is nothing to return to.
-        if (height <= 0 || window.scrollY <= 0) return;
+        if (window.scrollY <= 0) return;
+        // On attachment WebKit may already scroll while innerHeight is zero.
+        // In that case only the top edge is known, not a viewport fraction.
+        const visibleHeight = height || 1;
         // Prefer the first complete block near the top. Otherwise retain the
         // position within a paragraph/code block taller than the viewport.
         let item = null;
@@ -92,15 +95,15 @@
                 if (empty > 50) mayHide = true;
                 continue;
             }
-            if (rect.top >= height) break;
+            if (rect.top >= visibleHeight) break;
             if (!item) item = { element, rect };
-            if (rect.top >= 0 && rect.top < height / 2) {
+            if (rect.top >= 0 && rect.top < visibleHeight / 2) {
                 item = { element, rect };
                 break;
             }
         }
         // Raw HTML may hold its text in anything, or in nothing at all.
-        const isNear = item && item.rect.top < height / 2;
+        const isNear = item && item.rect.top < visibleHeight / 2;
         const isFirst = item && item.rect.top <= 0;
         const loose = isFirst ? null : placeWithin(root, root.getBoundingClientRect());
         const place = (loose && (!isNear || (loose.box.bottom > 0 && loose.box.top < item.rect.top && !isInBlock(loose.node))) && loose) ||
@@ -113,12 +116,19 @@
             offset,
             scrollY: window.scrollY,
             fraction: Math.max(0, -box.top / box.height),
-            viewportFraction: Math.max(0, box.top / height)
+            viewportFraction: height ? Math.max(0, box.top / height) : 0
         };
     }
 
     function capture() {
-        if (restoring || viewportChanged()) return;
+        if (restoring) return;
+        // A prewarmed page starts at zero size. Its first real dimensions
+        // can arrive without a resize event, even after the first scroll.
+        if (!width || !height) {
+            width = window.innerWidth;
+            height = window.innerHeight;
+        }
+        if (viewportChanged()) return;
         if (root.offsetHeight !== contentHeight) returnToAnchor(true);
         take();
     }
@@ -145,6 +155,7 @@
 
     function resize() {
         if (!viewportChanged()) return;
+        if (!width || !height) return capture();
         cancelAnimationFrame(frame);
         restoring = true;
         width = window.innerWidth;
@@ -171,11 +182,9 @@
         if (!restoring) take();
     };
 
-    window.addEventListener('scroll', () => {
-        if (restoring || viewportChanged()) return;
-        cancelAnimationFrame(frame);
-        frame = requestAnimationFrame(capture);
-    }, { passive: true });
+    // Record the new passage while the old layout is still available. An
+    // image can change size between the scroll event and an animation frame.
+    window.addEventListener('scroll', capture, { passive: true });
     window.addEventListener('resize', resize);
 
     // Runs before what has changed is drawn.
