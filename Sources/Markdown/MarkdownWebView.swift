@@ -173,7 +173,8 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
             return
         }
         page.appliedFontFaces = fontFaces
-        callPage("setFontFaces", Self.javascriptStringLiteral(Self.fontFaceCSS(for: fontFaces)))
+        let css = Self.fontFaceCSS(for: fontFaces, resources: page.resources)
+        callPage("setFontFaces", Self.javascriptStringLiteral(css))
     }
 
     /// Applies whatever arrived before the page was ready. Theme and style go
@@ -447,16 +448,18 @@ extension MarkdownWebView {
         return edges.compactMapValues { $0.map { "\($0)px" } }
     }
 
-    static func fontFaceCSS(for fontFaces: [MarkdownFontFace]) -> String {
-        fontFaces.compactMap(fontFaceCSS).joined(separator: "\n")
+    static func fontFaceCSS(for fontFaces: [MarkdownFontFace], resources: PreviewResources) -> String {
+        resources.replaceFonts { register in
+            fontFaces.compactMap { fontFaceCSS($0, register: register) }.joined(separator: "\n")
+        }
     }
 
     /// The two halves combined into one sheet. The view injects them separately;
     /// this is what a page would look like with everything applied at once.
-    static func css(for style: MarkdownStyle) -> String {
+    static func css(for style: MarkdownStyle, resources: PreviewResources = PreviewResources()) -> String {
         var lines = [String]()
 
-        let faces = fontFaceCSS(for: style.fontFaces)
+        let faces = fontFaceCSS(for: style.fontFaces, resources: resources)
         if !faces.isEmpty {
             lines.append(faces)
         }
@@ -487,8 +490,8 @@ extension MarkdownWebView {
         return String(decoding: data, as: UTF8.self)
     }
 
-    private static func fontFaceCSS(_ fontFace: MarkdownFontFace) -> String? {
-        guard let source = fontSource(for: fontFace.source) else {
+    private static func fontFaceCSS(_ fontFace: MarkdownFontFace, register: (URL) -> URL) -> String? {
+        guard let source = fontSource(for: fontFace.source, register: register) else {
             return nil
         }
 
@@ -551,9 +554,9 @@ extension MarkdownWebView {
     }
 
     /// Returns a ready-to-use `src` descriptor, e.g.
-    /// `url('markdown-preview://preview/fonts/1.ttf') format('truetype')`.
+    /// `url('markdown-preview://preview/fonts/registered/<id>.ttf') format('truetype')`.
     /// WebKit asks for the file itself, so its bytes never pass through a script.
-    private static func fontSource(for source: MarkdownFontSource) -> String? {
+    private static func fontSource(for source: MarkdownFontSource, register: (URL) -> URL) -> String? {
         guard let url = url(for: source) else {
             return nil
         }
@@ -576,7 +579,7 @@ extension MarkdownWebView {
         default: format = nil
         }
 
-        let descriptor = "url('\(PreviewResources.fontURL(for: url).absoluteString)')"
+        let descriptor = "url('\(register(url).absoluteString)')"
         return format.map { "\(descriptor) format('\($0)')" } ?? descriptor
     }
 

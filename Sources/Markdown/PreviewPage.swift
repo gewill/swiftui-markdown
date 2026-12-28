@@ -10,6 +10,7 @@ import UIKit
 /// page is kept for the next preview when a view goes away. It holds no document
 /// while it waits.
 final class PreviewPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    let resources = PreviewResources()
     let webView: WKWebView
     weak var owner: MarkdownWebView?
     var isReady = false
@@ -22,7 +23,7 @@ final class PreviewPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         configuration.userContentController = controller
         // Nothing about a document should reach the disk.
         configuration.websiteDataStore = .nonPersistent()
-        configuration.setURLSchemeHandler(PreviewResources.shared, forURLScheme: PreviewResources.scheme)
+        configuration.setURLSchemeHandler(resources, forURLScheme: PreviewResources.scheme)
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
 

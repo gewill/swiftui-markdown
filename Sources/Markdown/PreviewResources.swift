@@ -7,7 +7,6 @@ import WebKit
 /// or a font that a style has registered.
 final class PreviewResources: NSObject, WKURLSchemeHandler {
     static let scheme = "markdown-preview"
-    static let shared = PreviewResources()
 
     private static let origin = "\(scheme)://preview"
     private static let pagePath = "/index.html"
@@ -23,19 +22,21 @@ final class PreviewResources: NSObject, WKURLSchemeHandler {
 
     // MARK: Fonts
 
-    private static var fonts = [String: URL]()
-    private static var fontPaths = [URL: String]()
+    private var fonts = [String: URL]()
 
-    /// The address a registered font is served from. The path is a number, so
-    /// the page never learns where the file is.
-    static func fontURL(for file: URL) -> URL {
-        let path = fontPaths[file] ?? {
-            let path = "/fonts/registered/\(fonts.count + 1).\(file.pathExtension.lowercased())"
-            fonts[path] = file
-            fontPaths[file] = path
-            return path
-        }()
-        return URL(string: origin + path) ?? URL(fileURLWithPath: "/dev/null")
+    /// Keep only this page's active faces. Preserve addresses for unchanged
+    /// files and never reassign a retired address to a different file.
+    func replaceFonts(_ stylesheet: ((URL) -> URL) -> String) -> String {
+        var paths = Dictionary(uniqueKeysWithValues: fonts.map { ($0.value, $0.key) })
+        var active = [String: URL]()
+        let css = stylesheet { file in
+            let path = paths[file] ?? "/fonts/registered/\(UUID().uuidString).\(file.pathExtension.lowercased())"
+            paths[file] = path
+            active[path] = file
+            return URL(string: Self.origin + path) ?? URL(fileURLWithPath: "/dev/null")
+        }
+        fonts = active
+        return css
     }
 
     // MARK: Loading
@@ -44,22 +45,22 @@ final class PreviewResources: NSObject, WKURLSchemeHandler {
         .path(forResource: "web", ofType: "bundle")
         .flatMap(Bundle.init(path:))
 
-    static func data(for url: URL) -> (data: Data, mimeType: String)? {
-        guard url.scheme == scheme, url.host == "preview" else {
+    func data(for url: URL) -> (data: Data, mimeType: String)? {
+        guard url.scheme == Self.scheme, url.host == "preview" else {
             return nil
         }
         if let font = fonts[url.path] {
             // Mapped, so a font of many megabytes is not copied into memory here.
-            return (try? Data(contentsOf: font, options: .mappedIfSafe)).map { ($0, mimeType(for: font)) }
+            return (try? Data(contentsOf: font, options: .mappedIfSafe)).map { ($0, Self.mimeType(for: font)) }
         }
-        guard let root = bundle?.resourceURL?.standardizedFileURL else {
+        guard let root = Self.bundle?.resourceURL?.standardizedFileURL else {
             return nil
         }
-        if isPage(url) {
-            guard let html = try? String(contentsOf: root.appendingPathComponent(pagePath), encoding: .utf8) else {
+        if Self.isPage(url) {
+            guard let html = try? String(contentsOf: root.appendingPathComponent(Self.pagePath), encoding: .utf8) else {
                 return nil
             }
-            let page = url.path == remoteImagesPagePath
+            let page = url.path == Self.remoteImagesPagePath
                 ? html.replacingOccurrences(of: "img-src data:", with: "img-src data: https: http:")
                 : html
             return (Data(page.utf8), "text/html")
@@ -68,7 +69,7 @@ final class PreviewResources: NSObject, WKURLSchemeHandler {
         guard file.path.hasPrefix(root.path + "/") else {
             return nil
         }
-        return (try? Data(contentsOf: file)).map { ($0, mimeType(for: file)) }
+        return (try? Data(contentsOf: file)).map { ($0, Self.mimeType(for: file)) }
     }
 
     private static func mimeType(for file: URL) -> String {
@@ -86,7 +87,7 @@ final class PreviewResources: NSObject, WKURLSchemeHandler {
 
     // Answered before returning, so a task can never be stopped halfway through.
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
-        guard let url = task.request.url, let (data, mimeType) = Self.data(for: url) else {
+        guard let url = task.request.url, let (data, mimeType) = self.data(for: url) else {
             task.didFailWithError(URLError(.fileDoesNotExist))
             return
         }

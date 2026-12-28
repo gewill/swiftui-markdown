@@ -3,6 +3,8 @@ import SwiftUI
 @testable import Markdown
 
 final class MarkdownTests: XCTestCase {
+    private let resources = PreviewResources()
+
     func testStyleBuildsSystemFontCSS() throws {
         let style = MarkdownStyle(
             fontFamily: "\"Avenir Next\", -apple-system, sans-serif",
@@ -52,7 +54,7 @@ final class MarkdownTests: XCTestCase {
             ]
         )
 
-        let css = MarkdownWebView.css(for: style)
+        let css = MarkdownWebView.css(for: style, resources: resources)
 
         XCTAssertTrue(css.contains("@font-face"))
         XCTAssertTrue(css.contains("font-family: 'DemoFont';"))
@@ -121,7 +123,21 @@ final class MarkdownTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: fontURL) }
         let style = styleWithFace(fontURL, weight: nil, style: nil)
 
-        XCTAssertEqual(MarkdownWebView.css(for: style), MarkdownWebView.css(for: style))
+        XCTAssertEqual(MarkdownWebView.css(for: style, resources: resources), MarkdownWebView.css(for: style, resources: resources))
+    }
+
+    func testFontRegistrationIsLocalToTheCurrentPageAndStyle() throws {
+        let font = try makeFontFile("Scoped")
+        defer { try? FileManager.default.removeItem(at: font) }
+        let style = styleWithFace(font, weight: nil, style: nil)
+        let css = MarkdownWebView.css(for: style, resources: resources)
+        let other = PreviewResources()
+        let otherCSS = MarkdownWebView.css(for: style, resources: other)
+        XCTAssertNotNil(try servedFont(in: css))
+        XCTAssertNil(try servedFont(in: otherCSS))
+        _ = MarkdownWebView.css(for: MarkdownStyle(), resources: resources)
+        XCTAssertNil(try servedFont(in: css))
+        XCTAssertNotEqual(MarkdownWebView.css(for: style, resources: resources), css)
     }
 
     func testUnreadableFontProducesNoFontFace() throws {
@@ -134,7 +150,7 @@ final class MarkdownTests: XCTestCase {
         let start = try XCTUnwrap(css.range(of: "url('")).upperBound
         let end = try XCTUnwrap(css.range(of: "')", range: start..<css.endIndex)).lowerBound
         let url = try XCTUnwrap(URL(string: String(css[start..<end])))
-        return PreviewResources.data(for: url)?.data
+        return resources.data(for: url)?.data
     }
 
     func testMissingBundleResourceProducesNoFontFace() throws {
@@ -196,7 +212,7 @@ final class MarkdownTests: XCTestCase {
             )]
         )
 
-        let css = MarkdownWebView.css(for: style)
+        let css = MarkdownWebView.css(for: style, resources: resources)
         XCTAssertEqual(try servedFont(in: css), Data([0x00, 0x01, 0x02]))
     }
 
@@ -232,7 +248,7 @@ final class MarkdownTests: XCTestCase {
 
         // The view injects these through two different paths, so neither half may
         // carry the other's payload.
-        let faces = MarkdownWebView.fontFaceCSS(for: style.fontFaces)
+        let faces = MarkdownWebView.fontFaceCSS(for: style.fontFaces, resources: resources)
         XCTAssertTrue(faces.contains("@font-face"))
         XCTAssertFalse(faces.contains(":root"))
         XCTAssertFalse(faces.contains("--markdown-"))

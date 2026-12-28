@@ -206,14 +206,14 @@ final class PreviewPageTests: XCTestCase {
 
     func testOnlyBundledFilesAreServed() throws {
         func data(_ path: String) throws -> Data? {
-            PreviewResources.data(for: try XCTUnwrap(URL(string: "markdown-preview://preview" + path)))?.data
+            PreviewResources().data(for: try XCTUnwrap(URL(string: "markdown-preview://preview" + path)))?.data
         }
         XCTAssertNotNil(try data("/main.js"))
         XCTAssertNotNil(try data("/fonts/KaTeX_Main-Regular.woff2"))
         XCTAssertNil(try data("/../../../etc/hosts"))
         XCTAssertNil(try data("/%2e%2e/%2e%2e/Info.plist"))
         XCTAssertNil(try data("/fonts/registered/99999.ttf"))
-        XCTAssertNil(PreviewResources.data(for: URL(fileURLWithPath: "/etc/hosts")))
+        XCTAssertNil(PreviewResources().data(for: URL(fileURLWithPath: "/etc/hosts")))
     }
 
     // MARK: - Partial updates
