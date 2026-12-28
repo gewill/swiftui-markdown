@@ -28,6 +28,9 @@ jobs:
         with:
           source: site-readme.md
           output: website/index.html
+          title: SwiftUI Markdown
+          description: Render Markdown in SwiftUI with offline syntax highlighting, KaTeX and custom fonts.
+          style: '.markdown-style img { height: auto; }'
           github-corners: https://github.com/gewill/swiftui-markdown
           favicon: https://forums.developer.apple.com/forums/build-02092022-2/public/assets/favicon.ico
 
