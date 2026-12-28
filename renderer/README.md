@@ -42,6 +42,10 @@ neither npm nor a network connection to parse a document.
   positions before KaTeX rewrites the tree. Pass HTML through
   [sanitize.js](../Sources/Markdown/Resources/web.bundle/sanitize.js) before
   inserting it into the preview.
+- **rehype-video 2.3.3** generates class arrays. The video wrapper in
+  [src/index.js](src/index.js) restores the previous string classes only on
+  the elements created by video conversion, before custom rehype plugins run.
+  Compare HTML and HAST when changing the wrapper or upgrading the plugin.
 - **hast-util-raw 9.2.2** uses parse5 8.1.1 in this lockfile.
   [The Rollup transform](text-compat.js) preserves the previous text tokens
   for table whitespace, highlighted lines and scroll positions. It verifies

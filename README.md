@@ -287,9 +287,9 @@ We use individual plugins from the remark and rehype projects.
 | [unified](https://github.com/unifiedjs/unified) | `unified` 11.0.5, [`vfile`](https://github.com/vfile/vfile) 6.0.3 |
 | [remark](https://github.com/remarkjs/remark) | [`remark-parse`](https://github.com/remarkjs/remark/tree/main/packages/remark-parse) 11.0.0, [`remark-gfm`](https://github.com/remarkjs/remark-gfm) 4.0.1 |
 | Tree conversion | [`remark-rehype`](https://github.com/remarkjs/remark-rehype) 11.1.2 |
-| [rehype](https://github.com/rehypejs/rehype) | [`rehype-raw`](https://github.com/rehypejs/rehype-raw) 7.0.0, [`rehype-attr`](https://github.com/jaywcjlove/rehype-attr) 4.1.1, [`rehype-stringify`](https://github.com/rehypejs/rehype/tree/main/packages/rehype-stringify) 10.0.1 |
-| HTML plugins | [`rehype-ignore`](https://github.com/jaywcjlove/rehype-ignore) 2.0.3, [`rehype-rewrite`](https://github.com/jaywcjlove/rehype-rewrite) 4.0.4, [`rehype-video`](https://github.com/jaywcjlove/rehype-video) 2.3.1 |
-| Code and math | [`rehype-prism-plus`](https://github.com/timlrx/rehype-prism-plus) 2.0.0, [`rehype-katex`](https://github.com/remarkjs/remark-math/tree/main/packages/rehype-katex) 7.0.1 |
+| [rehype](https://github.com/rehypejs/rehype) | [`rehype-raw`](https://github.com/rehypejs/rehype-raw) 7.0.0, [`rehype-attr`](https://github.com/jaywcjlove/rehype-attr) 4.1.4, [`rehype-stringify`](https://github.com/rehypejs/rehype/tree/main/packages/rehype-stringify) 10.0.1 |
+| HTML plugins | [`rehype-ignore`](https://github.com/jaywcjlove/rehype-ignore) 2.0.3, [`rehype-rewrite`](https://github.com/jaywcjlove/rehype-rewrite) 4.0.4, [`rehype-video`](https://github.com/jaywcjlove/rehype-video) 2.3.3 |
+| Code and math | [`rehype-prism-plus`](https://github.com/timlrx/rehype-prism-plus) 2.0.2, [`rehype-katex`](https://github.com/remarkjs/remark-math/tree/main/packages/rehype-katex) 7.0.1 |
 
 ### Updating the renderer
 

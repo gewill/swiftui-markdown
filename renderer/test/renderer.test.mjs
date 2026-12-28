@@ -332,6 +332,36 @@ test('the bundled formula stylesheet and WOFF2 fonts match the installed KaTeX',
   for (const name of fonts) assert.deepEqual(readFileSync(new URL(`fonts/${name}`, resources)), readFileSync(new URL(`fonts/${name}`, dist)), name);
 });
 
+test('video classes keep their old shape without rewriting document classes', () => {
+  const source = '<details class="kept"><summary>More</summary>Text</details>\n\n' +
+    '[movie](https://example.com/demo.mp4)';
+  function inspect(api) {
+    const classes = [];
+    const tree = api.default(source, {
+      hastNode: true,
+      rehypePlugins: [function inspectClasses() {
+        return tree => visit(tree, node => {
+          if (node.properties?.className) classes.push(json(node.properties.className));
+        });
+      }],
+    });
+    return { classes, tree: json(tree) };
+  }
+  const actual = inspect(candidate.api);
+  assert.deepEqual(actual.classes, [
+    ['kept'], 'octicon octicon-video', 'octicon octicon-device-camera-video', 'dropdown-caret',
+  ]);
+  if (baseline) assert.deepEqual(actual, inspect(baseline.api));
+  const bare = compare('[movie](https://example.com/demo.mp4)', () => ({
+    filterPlugins(stage, plugins) {
+      return stage === 'rehype' ? plugins.map(plugin => typeof plugin?.[1]?.test === 'function' ?
+        [plugin[0], { ...plugin[1], details: false }] : plugin) : plugins;
+    },
+  }));
+  assert.match(bare, /^<video /);
+  assert.doesNotMatch(bare, /<details/);
+});
+
 test('the README lists each direct renderer dependency at its pinned version', () => {
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)));
   const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
