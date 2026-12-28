@@ -42,12 +42,14 @@ neither npm nor a network connection to parse a document.
   positions before KaTeX rewrites the tree. Pass HTML through
   [sanitize.js](../Sources/Markdown/Resources/web.bundle/sanitize.js) before
   inserting it into the preview.
-- **hast-util-raw 9.2.1** uses parse5 8.1.1 in this lockfile.
+- **hast-util-raw 9.2.2** uses parse5 8.1.1 in this lockfile.
   [The Rollup transform](text-compat.js) preserves the previous text tokens
   for table whitespace, highlighted lines and scroll positions. It verifies
   the input hash and aborts on unfamiliar code. When upgrading, first try
   removing the transform. Check unclosed tags and incremental edits as well
-  as snapshots before deciding whether to port it.
+  as snapshots before deciding whether to port it. Version 9.2.2 finishes
+  raw HTML at Markdown boundaries. In the preview, `showUnclosedTags` keeps
+  tags inside text-only elements literal across these boundaries.
 - **KaTeX 0.16.28** matches the shipped markup and styles. Version 0.18.2
   changes formula classes and spacing. Review CSS, fonts, sanitization and
   inline and display formulas together when upgrading. The pin is affected

@@ -100,10 +100,14 @@ const markdownPage = (() => {
         // The part of a <details> that folds is often written as Markdown, with
         // the tags around it in different blocks.
         const closingDetails = new Map();
-        // Tags in a sentence that a <textarea> or its like makes text.
+        // A Markdown boundary such as </strong> can end the HTML tokenizer's
+        // text mode. Keep tags inside a textarea or similar element literal
+        // even when its opening and closing tags straddle that boundary.
         const isText = new WeakSet();
-        // Reads them in order: up to its end, or to that of the sentence, such a
-        // tag takes whatever comes as text.
+        const escapeTag = node => {
+            node.value = node.value.replace(/</g, '&lt;');
+            isText.add(node);
+        };
         const readSentence = (nodes, showsAll) => {
             const tags = nodes.map(node => tagsIn(node.value, true)[0]);
             const lastEnd = new Map();
@@ -112,13 +116,16 @@ const markdownPage = (() => {
                 const tag = tags[index];
                 if (!tag || tag.isClosing || !verbatim.has(tag.name)) continue;
                 if (showsAll || !(lastEnd.get(tag.name) > index)) {
-                    for (const node of nodes.slice(index)) {
-                        node.value = node.value.replace(/</g, '&lt;');
-                        isText.add(node);
-                    }
+                    for (; index < nodes.length; index += 1) escapeTag(nodes[index]);
                     return;
                 }
-                for (index += 1; !(tags[index]?.isClosing && tags[index].name === tag.name); index += 1) isText.add(nodes[index]);
+                // Only title and textarea decode character references.
+                // In raw text, escaping a tag would show the escape itself.
+                const decodesEntities = tag.name === 'textarea' || tag.name === 'title';
+                for (index += 1; !(tags[index]?.isClosing && tags[index].name === tag.name); index += 1) {
+                    if (decodesEntities) escapeTag(nodes[index]);
+                    else nodes[index].type = 'text';
+                }
             }
         };
         // From the end to the start. Returns the closing tags in `node` that

@@ -74,6 +74,8 @@ adds on top of that baseline.
 
 ### Fixed
 
+- Tags inside text-only HTML elements stay literal when Markdown emphasis
+  ends inside the element. The preview keeps the rest of the paragraph.
 - Text that ends in a backslash, or contains `` \` ``, renders. The preview used
   to keep showing the previous text.
 - Closed previews are released. Every one of them used to stay in memory.
