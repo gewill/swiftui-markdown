@@ -297,18 +297,22 @@ const markdownScrollSync = (() => {
         return lineForOffset(progress * contentHeight());
     }
 
+    /// Where the page is scrolled to for a line of the editor.
+    function placeForLine(line) {
+        const height = contentHeight();
+        return Math.round(offsetForLine(line) / height * Math.max(0, height - window.innerHeight));
+    }
+
     function scrollToLine(line) {
         requestedLine = line;
         // Whoever scrolled the page before that no longer leads.
         cancelAnimationFrame(frame);
-        const height = contentHeight();
-        const distance = height - window.innerHeight;
-        if (distance <= 0) {
+        if (contentHeight() <= window.innerHeight) {
             // The page is about to be back at the top, if it is not already.
             expectScroll(0);
             return;
         }
-        const target = Math.round(offsetForLine(line) / height * distance);
+        const target = placeForLine(line);
         if (Math.abs(target - window.scrollY) >= 1) window.scrollTo(window.scrollX, target);
         expectScroll();
     }
@@ -326,14 +330,15 @@ const markdownScrollSync = (() => {
     /// caught up, when the page may already be somewhere else.
     function expectScroll(offset = window.scrollY) {
         const now = performance.now();
-        expected = expected.filter(({ time }) => now - time < 500);
+        expected = expected.filter(({ time }) => now - time < 3000);
         expected.push({ offset, time: now });
         isTouched = false;
     }
 
-    // The event of the last one can take any time, unless the page is in use.
-    const isExpected = () => expected.some(({ offset, time }, index) => Math.abs(window.scrollY - offset) < 1 &&
-        ((index === expected.length - 1 && !isTouched) || performance.now() - time < 500));
+    // The events can take their time on a busy device, unless the page is in use.
+    // One that ends where the editor is has nothing to tell it.
+    const isExpected = () => expected.some(({ offset, time }) => Math.abs(window.scrollY - offset) < 1 && (!isTouched || performance.now() - time < 500)) ||
+        (!isTouched && requestedLine !== null && Math.abs(window.scrollY - placeForLine(requestedLine)) < 1.5);
 
     function connect(number) {
         connection = number;
