@@ -13,8 +13,8 @@ neither npm nor a network connection to parse a document.
    and proposes lockfile refreshes. No update merges automatically.
 2. Follow the [rebuild steps](../README.md#updating-the-renderer) and update
    the dependency table. The hosted bot only updates dependency files.
-   Commit both generated files with the dependency change. CI rebuilds them
-   in memory and rejects stale copies.
+   Commit the script, notices and formula stylesheet with the dependency
+   change. CI rebuilds them in memory and rejects stale copies.
 3. Compare the new bundle against the base of the update branch. From the
    repository root, substitute the intended base revision for `origin/main`
    if needed.
@@ -31,8 +31,8 @@ neither npm nor a network connection to parse a document.
    digest. Confirm a deliberate output change in the iOS and macOS previews.
 4. Run `PreviewPageTests` on macOS and an iOS simulator. Check code,
    formulas, fonts, remote images, incremental edits and scroll sync.
-   To roll back, restore the source, manifest, lockfile, notices and script
-   from the same known-good revision, then rerun the checks.
+   To roll back, restore the source, manifest, lockfile, notices, script and
+   formula stylesheet from the same known-good revision, then rerun the checks.
 
 ## Compatibility checks
 
@@ -42,18 +42,22 @@ neither npm nor a network connection to parse a document.
   positions before KaTeX rewrites the tree. Pass HTML through
   [sanitize.js](../Sources/Markdown/Resources/web.bundle/sanitize.js) before
   inserting it into the preview.
-- **hast-util-raw 9.2.1** uses parse5 8.1.1 in this lockfile.
+- **hast-util-raw 9.2.2** uses parse5 8.1.1 in this lockfile.
   [The Rollup transform](text-compat.js) preserves the previous text tokens
   for table whitespace, highlighted lines and scroll positions. It verifies
   the input hash and aborts on unfamiliar code. When upgrading, first try
   removing the transform. Check unclosed tags and incremental edits as well
-  as snapshots before deciding whether to port it.
-- **KaTeX 0.16.28** matches the shipped markup and styles. Version 0.18.2
-  changes formula classes and spacing. Review CSS, fonts, sanitization and
-  inline and display formulas together when upgrading. The pin is affected
-  by [GHSA-238p-pmpm-9mq7](https://github.com/advisories/GHSA-238p-pmpm-9mq7).
-  The preview sets `trust: false`, sanitizes the result and applies a content
-  security policy. Keep tracking the advisory until the dependency is updated.
+  as snapshots before deciding whether to port it. Version 9.2.2 finishes
+  raw HTML at Markdown boundaries. In the preview, `showUnclosedTags` keeps
+  tags inside text-only elements literal across these boundaries.
+- **KaTeX 0.19.4** ships with the matching official stylesheet. The build
+  regenerates and checks the script and CSS, removing font fallbacks that
+  are absent from the offline bundle. The 20 bundled WOFF2 fonts
+  match this version. When upgrading, check the HTML, CSS, fonts, sanitization,
+  macro budgets, and inline and display formulas together.
+  Exact baseline comparisons require the same KaTeX version. When migrating
+  KaTeX, compare formulas separately, review the changed output and update
+  only the affected snapshots after checking styles and source positions.
 
 [notices.js](notices.js) collects licenses from packages included by Rollup.
 Two npm archives omit their licenses. The checked-in copies come from

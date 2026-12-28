@@ -32,7 +32,7 @@
     "rollup": "5.2.1"
   },
   "overrides": {
-    "hast-util-raw": "9.2.1",
+    "hast-util-raw": "9.2.2",
     "katex": "0.19.4"
   }
 }

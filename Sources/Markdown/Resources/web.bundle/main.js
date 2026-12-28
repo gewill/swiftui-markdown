@@ -100,10 +100,14 @@ const markdownPage = (() => {
         // The part of a <details> that folds is often written as Markdown, with
         // the tags around it in different blocks.
         const closingDetails = new Map();
-        // Tags in a sentence that a <textarea> or its like makes text.
+        // A Markdown boundary such as </strong> can end the HTML tokenizer's
+        // text mode. Keep tags inside a textarea or similar element literal
+        // even when its opening and closing tags straddle that boundary.
         const isText = new WeakSet();
-        // Reads them in order: up to its end, or to that of the sentence, such a
-        // tag takes whatever comes as text.
+        const escapeTag = node => {
+            node.value = node.value.replace(/</g, '&lt;');
+            isText.add(node);
+        };
         const readSentence = (nodes, showsAll) => {
             const tags = nodes.map(node => tagsIn(node.value, true)[0]);
             const lastEnd = new Map();
@@ -112,13 +116,16 @@ const markdownPage = (() => {
                 const tag = tags[index];
                 if (!tag || tag.isClosing || !verbatim.has(tag.name)) continue;
                 if (showsAll || !(lastEnd.get(tag.name) > index)) {
-                    for (const node of nodes.slice(index)) {
-                        node.value = node.value.replace(/</g, '&lt;');
-                        isText.add(node);
-                    }
+                    for (; index < nodes.length; index += 1) escapeTag(nodes[index]);
                     return;
                 }
-                for (index += 1; !(tags[index]?.isClosing && tags[index].name === tag.name); index += 1) isText.add(nodes[index]);
+                // Only title and textarea decode character references.
+                // In raw text, escaping a tag would show the escape itself.
+                const decodesEntities = tag.name === 'textarea' || tag.name === 'title';
+                for (index += 1; !(tags[index]?.isClosing && tags[index].name === tag.name); index += 1) {
+                    if (decodesEntities) escapeTag(nodes[index]);
+                    else nodes[index].type = 'text';
+                }
             }
         };
         // From the end to the start. Returns the closing tags in `node` that
@@ -250,21 +257,30 @@ const markdownPage = (() => {
         return new Proxy({}, {
             get(macros, name) {
                 const macro = macros[name];
-                if (Array.isArray(macro?.tokens)) count(macro.tokens);
-                return macro;
+                if (!Array.isArray(macro?.tokens)) return macro;
+                if (!(macro.numArgs > 0)) {
+                    count(macro.tokens);
+                    return macro;
+                }
+                // KaTeX 0.19 pastes arguments into a new array. Count each
+                // referenced argument before it allocates those copies.
+                return context => {
+                    count(macro.tokens);
+                    const consume = context.consumeArgs;
+                    context.consumeArgs = function (numArgs, delimiters) {
+                        this.consumeArgs = consume;
+                        const args = consume.call(this, numArgs, delimiters);
+                        for (let index = macro.tokens.length - 1; index >= 0; index -= 1) {
+                            if (macro.tokens[index].text !== '#') continue;
+                            const name = macro.tokens[--index]?.text;
+                            if (/^[1-9]$/.test(name) && args[Number(name) - 1]) count(args[Number(name) - 1]);
+                        }
+                        return args;
+                    };
+                    return macro;
+                };
             },
             set(macros, name, macro) {
-                // The parser fills the arguments in on a copy of the tokens.
-                if (macro?.numArgs > 0 && Array.isArray(macro.tokens)) {
-                    macro.tokens.slice = function () {
-                        const copy = Array.from(this);
-                        copy.splice = function (start, removed, ...added) {
-                            count(added);
-                            return Array.prototype.splice.call(this, start, removed, ...added);
-                        };
-                        return copy;
-                    };
-                }
                 macros[name] = macro;
                 return true;
             }
@@ -364,11 +380,25 @@ const markdownPage = (() => {
 
     function renderPieces(text, pieceSize) {
         const { head, tail: unchanged, middle } = markdownPieces(pieces.map(piece => piece.source), text, pieceSize);
+        // Reuse only a freshly parsed fragment within this render. Each copy
+        // has its own DOM and line map and consumes the same macro budget.
+        let lastMacroPiece;
         const parsePiece = source => {
             const before = macroLetters;
+            if (lastMacroPiece?.source === source && before + lastMacroPiece.macroLetters <= maxMacroLetters) {
+                macroLetters += lastMacroPiece.macroLetters;
+                const nodes = lastMacroPiece.nodes.map(node => {
+                    const copy = node.cloneNode(true);
+                    markdownScrollSync.transfer(node, copy);
+                    return copy;
+                });
+                return { source, nodes, before, macroLetters: lastMacroPiece.macroLetters };
+            }
             const content = parse(source);
             content.append('\n');
-            return { source, nodes: Array.from(content.childNodes), before, macroLetters: macroLetters - before };
+            const piece = { source, nodes: Array.from(content.childNodes), before, macroLetters: macroLetters - before };
+            lastMacroPiece = piece.macroLetters > 0 && macroLetters <= maxMacroLetters ? piece : undefined;
+            return piece;
         };
         const previous = pieces[head - 1];
         macroLetters = head > 0 ? previous.before + previous.macroLetters : 0;

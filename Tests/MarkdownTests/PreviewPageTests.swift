@@ -944,6 +944,37 @@ final class PreviewPageTests: XCTestCase {
         XCTAssertEqual(result, "....E . .... ....E ... ....E")
     }
 
+    func testMacroArgumentsKeepTheirBudget() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, ##"""
+        (() => {
+            const formulas = [
+                ['\\def\\a#1{#1#1}\\a{x}', 'xx'],
+                ['\\def\\a#1#2{#2+#1}\\a{a}{b}', 'b+a'],
+                ['\\def\\a#1,#2;{#1+#2}\\a x,y;', 'x+y'],
+                ['\\def\\a#1{#1#1}\\let\\b\\a\\b{x}', 'xx'],
+                ['\\def\\a#1{#1#1}{\\def\\a#1{#1}\\a{x}}\\a{y}', 'xyy'],
+                ['\\def\\a#1{#1\\#}\\a{x}', 'x#']
+            ];
+            for (const [formula, expected] of formulas) {
+                markdownPage.render('`KaTeX:' + formula + '`');
+                const shown = root.querySelector('.katex-html')?.textContent.replace(/\s|\u200b/g, '');
+                if (root.querySelector('.katex-error') || shown !== expected) return JSON.stringify([formula, expected, shown]);
+            }
+            for (const formula of [
+                '\\def\\a#1{#1#1#1#1#1#1}\\a{' + 'x'.repeat(4000) + '}',
+                '\\def\\a#1{\\a{#1#1}}\\a{x}',
+                '\\def\\a#1{' + 'x'.repeat(5000) + '#1}\\let\\b\\a' + '\\b{x}'.repeat(6)
+            ]) {
+                markdownPage.render('```KaTeX\n' + formula + '\n```\n\nafter');
+                if (!root.querySelector('.katex-error') || !root.textContent.includes('after')) return 'budget was not enforced';
+            }
+            return 'kept';
+        })()
+        """##)
+        XCTAssertEqual(result, "kept")
+    }
+
     /// The parser takes any code that starts with "katex" for a formula, and any
     /// link with ".mov" somewhere in it for a film.
     func testCodeAndLinksStayWhatTheyAre() async throws {
@@ -1031,6 +1062,9 @@ final class PreviewPageTests: XCTestCase {
                 ['<details><summary>one</summary>\n\n- two</details>\n\nthree', 'one three'], ['<details><summary>one</summary>\n\ntwo\n\n</details>\n\nthree <details> four', 'one three <details> four'],
                 ['one <details><summary>two</summary>\n\nthree\n\n</details>\n\nfour', 'one two four'], ['one <select> two\n\nthree\n\n</select> four', 'one <select> two three four'],
                 ['one <textarea><title></textarea> two\n\nthree', 'one two three'], ['one **<textarea>**<title></textarea> two\n\nthree', 'one <title> two three'],
+                ['one *<title>*<b>bold</b></title> two\n\nthree', 'one <b>bold</b> two three'],
+                ['one **<textarea>**<q title="&amp;"/></textarea> two\n\nthree', 'one <q title="&"/> two three'],
+                ['one **<style>**<title></style> two\n\nthree', 'one <title> two three'],
                 ['one **<select> two** <b>three</b>\n\nfour', 'one <select> two three four'], ['one **<select>two** three</select> four', 'one four'], ['one <title><textarea></title> two <textarea> <b>three</b>', 'one two <textarea> <b>three</b>'],
                 ['a <textarea>one<input value=two>three\n\n<b>four</b>', 'a <textarea>one<input value=two>three four'], ['a **<title>** one <b>two</b>\n\nthree', 'a <title> one <b>two</b> three'],
                 ['<textarea>one <input value="two"> three', '<textarea>one <input value="two"> three'], ['a[^1]\n\n[^1]: <textarea><input value=two></textarea>', 'a1 Footnotes <textarea><input value=two></textarea> ↩']];
@@ -1095,6 +1129,9 @@ final class PreviewPageTests: XCTestCase {
                 const start = performance.now();
                 markdownPage.render(text);
                 if (performance.now() - start > 5000 || !root.textContent.includes('a')) slow.push(name + (performance.now() - start));
+                // Each copy of a repeated formula spends its own macro budget.
+                if (name === 'macros' && (root.querySelectorAll('.katex').length !== 4 ||
+                    root.querySelectorAll('.katex-error').length !== 96)) return 'wrong macro limit';
             }
             return slow.length ? JSON.stringify(slow) : 'fast';
         })()

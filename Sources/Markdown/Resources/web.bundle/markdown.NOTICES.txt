@@ -198,7 +198,7 @@ THE SOFTWARE.
 
 decode-named-character-reference@1.3.0
 hast-util-from-parse5@8.0.3
-hast-util-raw@9.2.1
+hast-util-raw@9.2.2
 hast-util-select@6.0.4
 hast-util-to-html@9.0.5
 hast-util-to-parse5@8.0.1
@@ -471,7 +471,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ---
 
-katex@0.16.28
+katex@0.19.4
 
 The MIT License (MIT)
 
