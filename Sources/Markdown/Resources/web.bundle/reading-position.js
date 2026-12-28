@@ -4,6 +4,7 @@
 (() => {
     const root = document.getElementById('__markdown_preview__');
     let blocks = [];
+    let known = new Set();
     // Whether `blocks` may hold some that take up no space.
     let mayHide = false;
     let anchor = null;
@@ -67,6 +68,11 @@
         return null;
     }
 
+    function isInBlock(node) {
+        while (node && node !== root && !known.has(node)) node = node.parentNode;
+        return node !== root;
+    }
+
     /// Remembers the passage that is being read.
     function take() {
         contentHeight = root.offsetHeight;
@@ -76,10 +82,16 @@
         // Prefer the first complete block near the top. Otherwise retain the
         // position within a paragraph/code block taller than the viewport.
         let item = null;
+        let empty = 0;
         for (let index = firstVisibleBlock(); index < blocks.length; index += 1) {
             const element = blocks[index];
             const rect = element.getBoundingClientRect();
-            if (rect.height <= 0 || rect.bottom <= 0) continue;
+            if (rect.height <= 0 || rect.bottom <= 0) {
+                // Not every one of thousands on every frame.
+                empty += 1;
+                if (empty > 50) mayHide = true;
+                continue;
+            }
             if (rect.top >= height) break;
             if (!item) item = { element, rect };
             if (rect.top >= 0 && rect.top < height / 2) {
@@ -89,7 +101,9 @@
         }
         // Raw HTML may hold its text in anything, or in nothing at all.
         const isNear = item && item.rect.top < height / 2;
-        const place = (!isNear && placeWithin(root, root.getBoundingClientRect())) ||
+        const isFirst = item && item.rect.top <= 0;
+        const loose = isFirst ? null : placeWithin(root, root.getBoundingClientRect());
+        const place = (loose && (!isNear || (loose.box.bottom > 0 && loose.box.top < item.rect.top && !isInBlock(loose.node))) && loose) ||
             (item && item.rect.top < 0 && placeWithin(item.element, item.rect)) ||
             (item && { node: item.element, offset: 0, box: item.rect });
         if (!place) return;
@@ -197,6 +211,7 @@
         mayHide = root.querySelector('details') !== null;
         blocks = Array.from(root.querySelectorAll('h1,h2,h3,h4,h5,h6,p,pre,li,table,hr,div,dt,dd'))
             .filter(element => !element.parentElement.closest('pre,li,table') && (!/^d/i.test(element.localName) || hasOwnText(element)));
+        known = new Set(blocks);
     }
 
     // Rendering replaces the document's blocks. Never apply an old anchor
