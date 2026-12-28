@@ -139,7 +139,7 @@ const markdownPage = (() => {
     /// by one. Keeps to those there are.
     function limitHighlights() {
         const linesIn = (list, count) => {
-            const ranges = list.slice(1, -1).split(',').map(part => /^\s*(\d+)(?:-(\d+))?\s*$/.exec(part)).filter(Boolean)
+            const ranges = list.split(',').map(part => /^(\d+)(?:-(\d+))?$/.exec(part)).filter(Boolean)
                 .map(([, from, to = from]) => [Math.min(from, to), Math.min(count, Math.max(from, to))])
                 .sort(([a], [b]) => a - b);
             const lines = [];
@@ -151,15 +151,103 @@ const markdownPage = (() => {
         const visit = node => {
             node.children?.forEach(visit);
             if (node.type !== 'code' || !node.meta) return;
-            node.meta = node.meta.replace(/\{[\d,\s-]+\}/g, list => linesIn(list, node.value.split('\n').length));
+            const list = /\{([\d,-]+)\}/.exec(node.meta.split(',').map(part => part.trim()).join());
+            // Without its braces the rest cannot make up another list.
+            if (list) node.meta = node.meta.replace(/[{}]/g, '') + ' ' + linesIn(list[1], node.value.split('\n').length);
         };
         return visit;
     }
 
+    /// Every row of a table is filled up to the width of the first. A few thousand
+    /// characters could ask for millions of cells. Without the alignment of its
+    /// columns a row keeps to the cells it has.
+    function limitTables() {
+        const visit = node => {
+            node.children?.forEach(visit);
+            if (node.type === 'table' && node.align?.length * node.children.length > 100000) node.align = null;
+        };
+        return visit;
+    }
+
+    // In characters. Laying out a formula takes quadratic time.
+    const maxFormula = 20000;
+
+    const codeText = node => node.value || (node.children || []).map(codeText).join('');
+
+    /// Colouring looks at the whole block for every line of it, so a very long one
+    /// goes without.
+    function choosePlugins(stage, plugins) {
+        if (stage !== 'rehype') return plugins;
+        const [highlight, ...others] = plugins;
+        const long = [];
+        const hide = () => function visit(node) {
+            if (node.tagName !== 'pre') return node.children?.forEach(visit);
+            if (codeText(node).split('\n').length <= 2000) return;
+            node.tagName = 'long-pre';
+            long.push(node);
+        };
+        const show = () => () => long.forEach(node => { node.tagName = 'pre'; });
+        // Another one takes any link with ".mp4" or ".mov" somewhere in it for a
+        // film, and what the link says is gone. It has a test to find them.
+        return [hide, highlight, show, ...others.filter(plugin => !plugin[1]?.test)];
+    }
+
+    /// Code is a formula if it says so with "KaTeX:". The parser would take
+    /// `katex.min.css` for one as well, unless it finds something else there. So
+    /// is a formula that would take many seconds.
+    function keepCode() {
+        return function visit(node) {
+            if (node.tagName !== 'code') return node.children?.forEach(visit);
+            const text = codeText(node);
+            const isFormula = /^katex:/i.test(text) || /language-katex/i.test(node.properties?.className);
+            if (isFormula ? text.length > maxFormula : /^katex/i.test(text)) node.tagName = 'kept-code';
+        };
+    }
+
+    /// The parser only counts how often a formula uses macros, whatever they turn
+    /// into. This is where it keeps those that the formula defines, and adds up
+    /// what comes out of them.
+    let macroLetters = 0;
+    function makeMacros() {
+        let letters = 0;
+        const count = amount => {
+            letters += amount;
+            macroLetters += amount;
+            if (letters > maxFormula || macroLetters > 3 * maxFormula) throw new Error('the macros are too long');
+        };
+        return new Proxy({}, {
+            get(macros, name) {
+                const macro = macros[name];
+                if (Array.isArray(macro?.tokens)) count(macro.tokens.length);
+                return macro;
+            },
+            set(macros, name, macro) {
+                // The parser fills the arguments in on a copy of the tokens.
+                if (macro?.numArgs > 0 && Array.isArray(macro.tokens)) {
+                    macro.tokens.slice = function () {
+                        const copy = Array.from(this);
+                        copy.splice = function (start, removed, ...added) {
+                            count(added.length);
+                            return Array.prototype.splice.call(this, start, removed, ...added);
+                        };
+                        return copy;
+                    };
+                }
+                macros[name] = macro;
+                return true;
+            }
+        });
+    }
+    const katexOptions = { get macros() { return makeMacros(); } };
+
     const buttons = new WeakSet();
     const options = {
+        katexOptions,
+        filterPlugins: choosePlugins,
+        rehypePlugins: [keepCode],
         rewrite: node => {
             if (node.type !== 'element') return;
+            if (node.tagName === 'kept-code') node.tagName = 'code';
             // Formulas and copy buttons are made after this. A document cannot
             // pass anything of its own off as one, nor borrow their styles.
             // A comment can add a class as well, under whatever spelling it likes.
@@ -178,7 +266,7 @@ const markdownPage = (() => {
 
     function parse(source, showsAll = false) {
         const mayHoldTags = /<[a-z/!?]/i.test(source);
-        const remarkPlugins = [limitHighlights];
+        const remarkPlugins = [limitHighlights, limitTables];
         if (mayHoldTags) remarkPlugins.push([showUnclosedTags, { showsAll }]);
         // The parser counts from behind a byte order mark.
         const text = source.replace(/^\uFEFF/, '');
@@ -186,7 +274,7 @@ const markdownPage = (() => {
             markdownScrollSync.annotate(node, text);
             options.rewrite(node);
         };
-        const html = markdown.default(source, { rewrite, remarkPlugins });
+        const html = markdown.default(source, { ...options, rewrite, remarkPlugins });
         const content = sanitizeMarkdown(html, {
             allowsRemoteImages, inspect: markdownScrollSync.collect, didReplace: markdownScrollSync.inherit
         });
@@ -211,17 +299,22 @@ const markdownPage = (() => {
     /// previous one in place would pass it off as this one.
     function render(source, pieceSize) {
         if (isPlain) clearContent();
+        macroLetters = 0;
         try {
             renderPieces(source, pieceSize);
         } catch (error) {
-            clearContent();
-            const plain = document.createElement('div');
-            plain.style.whiteSpace = 'pre-wrap';
-            plain.textContent = source;
-            root.append(plain);
-            isPlain = true;
-            markdownScrollSync.didRender([{ source, nodes: [] }]);
+            renderPlain(source);
         }
+    }
+
+    function renderPlain(source) {
+        clearContent();
+        const plain = document.createElement('div');
+        plain.style.whiteSpace = 'pre-wrap';
+        plain.textContent = source;
+        root.append(plain);
+        isPlain = true;
+        markdownScrollSync.didRender([{ source, nodes: [] }]);
     }
 
     function clearContent() {
@@ -361,7 +454,7 @@ const markdownPage = (() => {
         if (getSelection().isCollapsed) event.preventDefault();
     });
 
-    return { render, parse, clear, setTheme, setStyle, setFontFaces };
+    return { render, renderPlain, parse, clear, setTheme, setStyle, setFontFaces };
 })();
 
 // Once every script has run, or the first render could come before the ones

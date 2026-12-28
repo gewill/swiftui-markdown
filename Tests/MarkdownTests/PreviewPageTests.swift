@@ -874,6 +874,32 @@ final class PreviewPageTests: XCTestCase {
         XCTAssertEqual(result, "kept")
     }
 
+    /// The parser takes any code that starts with "katex" for a formula, and any
+    /// link with ".mov" somewhere in it for a film.
+    func testCodeAndLinksStayWhatTheyAre() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            const cases = [['`katex.min.css`', '<p><code>katex.min.css</code></p>'], ['[policy](https://www.movember.com/a)', '<p><a href="https://www.movember.com/a">policy</a></p>'],
+                ['<code>katex b</code>', '<code>katex b</code>'], ['<kept-code>x</kept-code>', 'x']];
+            for (const [text, wanted] of cases) {
+                markdownPage.render(text);
+                if (!root.innerHTML.includes(wanted)) return JSON.stringify([text, root.innerHTML]);
+            }
+            markdownPage.render('```\nkatex a\n```\n\n`KaTeX:x` `katex:y`\n\n```KaTeX\nz\n```');
+            if (root.querySelectorAll('.katex').length !== 3 || !root.querySelector('pre').textContent.includes('katex a')) return root.innerHTML;
+            // Macros work as often as anyone would use them by hand.
+            markdownPage.render('```KaTeX\n\\newcommand{\\norm}[1]{\\lVert #1 \\rVert} ' + '\\norm{\\norm{x}} + '.repeat(200) + '1\n```');
+            if (root.querySelector('.katex-error') || root.querySelector('.katex-html').textContent.split('∥').length !== 801) return 'macros ' + root.innerHTML.slice(0, 300);
+            // Every row of a long formula has its own place.
+            markdownPage.render('```KaTeX\n\\begin{aligned}\n' + Array.from({ length: 400 }, (_, i) => 'a &= ' + i).join(' \\\\\n') + '\n\\end{aligned}\n```');
+            const rows = new Set(Array.from(root.querySelectorAll('.katex-html .mord'), element => element.textContent === 'a' && Math.round(element.getBoundingClientRect().top)));
+            return rows.size > 400 ? 'kept' : 'rows ' + rows.size;
+        })()
+        """#)
+        XCTAssertEqual(result, "kept")
+    }
+
     // MARK: - Hostile documents
 
     func testNothingCanCoverThePage() async throws {
@@ -958,10 +984,18 @@ final class PreviewPageTests: XCTestCase {
                 markdownPage.render(text);
                 if (performance.now() - start > 2000) slow.push(part + (performance.now() - start));
             }
-            for (const lines of ['1-99999999999', '99999999999-1', '1-99999999999,'.repeat(5000) + '1']) {
+            for (const lines of ['1-99999999999', '99999999999-1', '1-99999999999,'.repeat(5000) + '1', '1-30000000{0}0', '1, 2-99999999999']) {
                 const start = performance.now();
                 markdownPage.render('```js {' + lines + '}\na\nb\n```');
-                if (root.querySelectorAll('.highlight-line').length !== 2 || performance.now() - start > 2000) slow.push(lines.slice(0, 20));
+                if (root.querySelectorAll('.highlight-line').length !== (lines.includes('{') ? 0 : 2) || performance.now() - start > 2000) slow.push(lines.slice(0, 20));
+            }
+            const big = { table: '|' + 'a|'.repeat(2000) + '\n|' + '-|'.repeat(2000) + '\n' + '|\n'.repeat(2000), code: '```js\n' + 'a\n'.repeat(20000) + '```',
+                macro: '```KaTeX\n\\def\\a{' + 'x'.repeat(5000) + '}' + '\\a'.repeat(1000) + '\n```', growing: '```KaTeX\n\\def\\a#1{\\a{#1#1}}\\a{x}\n```',
+                macros: ('```KaTeX\n\\def\\a{' + 'x'.repeat(100) + '}' + '\\a'.repeat(150) + '\n```\n\n').repeat(100), formula: '```KaTeX\n' + 'a'.repeat(90000) + '\n```' };
+            for (const [name, text] of Object.entries(big)) {
+                const start = performance.now();
+                markdownPage.render(text);
+                if (performance.now() - start > 5000 || !root.textContent.includes('a')) slow.push(name + (performance.now() - start));
             }
             return slow.length ? JSON.stringify(slow) : 'fast';
         })()
@@ -1079,9 +1113,9 @@ final class PreviewPageTests: XCTestCase {
         let view = try await makeView()
         let result = try await evaluate(view, """
         (() => { markdownPage.render('[说明](https://example.org/movie.mp4)');
-        return root.querySelector('a.markdown-blocked-image')?.href + root.querySelectorAll('video').length; })()
+        return root.querySelector('a').textContent + root.querySelector('a').href + root.querySelectorAll('video').length; })()
         """)
-        XCTAssertEqual(result, "https://example.org/movie.mp40")
+        XCTAssertEqual(result, "说明https://example.org/movie.mp40")
     }
 
     /// Whatever goes wrong, the previous document must not stand in for this one.
@@ -1095,6 +1129,31 @@ final class PreviewPageTests: XCTestCase {
         _ = try await evaluate(view, "(markdown.default = window.original)")
         view.setContent("*c*")
         try await wait(view, "root.innerHTML.trim() === '<p><em>c</em></p>'")
+    }
+
+    /// Otherwise the preview would load and crash for as long as it is shown.
+    func testDocumentThatEndsTheProcessIsShownAsText() async throws {
+        let view = try await makeView()
+        let webView = try XCTUnwrap(view.page?.webView)
+        guard webView.responds(to: NSSelectorFromString("_webProcessIdentifier")) else { throw XCTSkip("cannot find the process") }
+        webView.configuration.userContentController.addUserScript(WKUserScript(source: """
+        const original = markdownPage.render;
+        markdownPage.render = source => { if (source.includes('trap')) for (;;); original(source); };
+        """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        view.webViewWebContentProcessDidTerminate(webView)
+        view.setContent("fine")
+        try await wait(view, "root.innerHTML.includes('<p>fine</p>')")
+        view.setContent("a *trap*")
+        for _ in 0..<2 {
+            // The page is up and at it.
+            try await Task.sleep(nanoseconds: 1_500_000_000)
+            let process = try XCTUnwrap(webView.value(forKey: "_webProcessIdentifier") as? Int32)
+            XCTAssertGreaterThan(process, 1)
+            kill(process, SIGKILL)
+        }
+        try await wait(view, "root.textContent === 'a *trap*'")
+        view.setContent("*fine*")
+        try await wait(view, "root.innerHTML.trim() === '<p><em>fine</em></p>'")
     }
 
     /// As a navigation, a jump would leave part of the document in the address.
