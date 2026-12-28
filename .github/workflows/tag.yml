@@ -11,7 +11,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           # Both are needed to resolve the previous tag for the comparison link:
           # depth alone leaves the checkout without the other tags.
