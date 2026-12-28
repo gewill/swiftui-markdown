@@ -62,6 +62,10 @@ adds on top of that baseline.
 - The reading position is found by binary search instead of measuring every
   block above the viewport on each frame.
 
+- What takes the renderer quadratic time or worse has a limit. Code of more than
+  2,000 lines is shown without colours, tables of more than 100,000 cells do not
+  fill up short rows, formulas of more than 20,000 characters are shown as code,
+  and macros that expand to more than that are an error.
 - KaTeX fonts ship as woff2 only, which every supported system reads. The
   package's resources went from 2.4 MB to 1.6 MB.
 
@@ -72,6 +76,10 @@ adds on top of that baseline.
 - Closed previews are released. Every one of them used to stay in memory.
 - Text after a tag that is never closed, as in "a `<select>` menu" without the
   backticks, no longer disappears. Such a tag is shown as text.
+- A link whose address contains ".mov" or ".mp4" keeps its text, and code that
+  starts with "katex" is a formula only if it says `KaTeX:`.
+- A document that ends the web content process twice in a row is shown as plain
+  text. It was loaded again, without an end.
 - The passage being read stays in place when the preview is resized, when its
   font changes, and when a picture above it arrives.
 
