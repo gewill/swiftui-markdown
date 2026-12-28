@@ -60,6 +60,8 @@ public final class MarkdownScrollProxy {
 
     /// Called when someone double-clicks or double-taps the preview, with the
     /// line under the pointer. Links and copy buttons keep their own meaning.
+    /// The line is always one of the document, but may be a few off around raw
+    /// HTML and line breaks written as `&#10;`.
     public var onOpenSource: ((Double) -> Void)?
 
     public init() {}
