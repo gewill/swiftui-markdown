@@ -15,6 +15,31 @@ import stringify from 'rehype-stringify';
 
 export { getCodeString };
 
+// rehype-video 2.3.3 uses class arrays. Keep its generated HAST compatible
+// with the previous renderer, including what custom rehype plugins receive.
+function compatibleVideo(options) {
+  const transform = video.call(this, options);
+  return tree => {
+    const paragraphs = [];
+    function collect(node) {
+      if (node.type === 'element' && node.tagName === 'p') paragraphs.push(node);
+      for (const child of node.children || []) collect(child);
+    }
+    function restoreClasses(node) {
+      if (Array.isArray(node.properties?.className)) {
+        node.properties.className = node.properties.className.join(' ');
+      }
+      for (const child of node.children || []) restoreClasses(child);
+    }
+    collect(tree);
+    transform(tree);
+    // Only a paragraph converted by the plugin can become a details node.
+    for (const node of paragraphs) {
+      if (node.tagName === 'details') restoreClasses(node);
+    }
+  };
+}
+
 // main.js protects ordinary code and oversized formulas before this pass.
 // Keep the code node's source position for the scroll-sync annotation.
 function markFormula(node, parent) {
@@ -59,7 +84,7 @@ export default function render(source = '', options = {}) {
     .use(plugins('rehype', [
       [highlight, { ignoreMissing: true, showLineNumbers }],
       raw,
-      [video, { test: url => /\.(mp4|mov)|[?&]rehype=video/i.test(url) }],
+      [compatibleVideo, { test: url => /\.(mp4|mov)|[?&]rehype=video/i.test(url) }],
       [attributes, { properties: 'attr', codeBlockParames: false }],
       ignore,
       ...rehypePlugins,
