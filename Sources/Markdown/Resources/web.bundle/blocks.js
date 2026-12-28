@@ -49,7 +49,7 @@ function markdownCuts(text) {
     return cuts;
 }
 
-/// Splits text into pieces of at least `size` characters where possible, reusing
+/// Groups blocks up to a target size, cutting early after formulas and reusing
 /// the pieces of `previous` that are unchanged at either end.
 /// Returns how many to keep at the start and end, and the text in between.
 function markdownPieces(previous, text, size = 2000) {
@@ -80,10 +80,15 @@ function markdownPieces(previous, text, size = 2000) {
     }
 
     const middle = [];
-    let start = from;
+    let start = from, blockStart = from;
     for (const cut of cuts) {
+        if (cut <= from) continue;
         if (cut >= to) break;
-        if (cut - start >= size) {
+        // A short formula can expand to thousands of nodes. Keep such
+        // blocks separate so that identical ones can share the parsing work.
+        const formula = /^(?:`{3,}|~{3,})(?:katex|math)\b/i.test(text.slice(blockStart, cut));
+        blockStart = cut;
+        if (cut - start >= size || formula) {
             middle.push(text.slice(start, cut));
             start = cut;
         }

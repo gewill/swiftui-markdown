@@ -1,0 +1,12 @@
+{
+  "document": {
+    "title": "SwiftUI Markdown",
+    "meta": [
+      {
+        "name": "description",
+        "content": "Render Markdown in SwiftUI with offline syntax highlighting, KaTeX and custom fonts."
+      }
+    ],
+    "style": [".markdown-style img { height: auto; }"]
+  }
+}

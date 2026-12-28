@@ -1098,6 +1098,9 @@ final class PreviewPageTests: XCTestCase {
                 const start = performance.now();
                 markdownPage.render(text);
                 if (performance.now() - start > 5000 || !root.textContent.includes('a')) slow.push(name + (performance.now() - start));
+                // Each copy of a repeated formula spends its own macro budget.
+                if (name === 'macros' && (root.querySelectorAll('.katex').length !== 4 ||
+                    root.querySelectorAll('.katex-error').length !== 96)) return 'wrong macro limit';
             }
             return slow.length ? JSON.stringify(slow) : 'fast';
         })()
