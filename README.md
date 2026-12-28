@@ -57,6 +57,21 @@ struct ContentView: View {
 }
 ```
 
+### Formulas
+
+Use paired `$$` for formulas within text. A formula in a paragraph of its
+own is centered. For a multiline formula, put each delimiter on its own line.
+A single `$`, prices such as `$$100$$` in text, code and unclosed blocks stay
+readable. The existing KaTeX code syntax also works.
+
+```markdown
+Euler’s identity is $$e^{i\pi} + 1 = 0$$
+
+$$
+\sum_{i=1}^n i = \frac{n(n+1)}{2}
+$$
+```
+
 ### Remote images
 
 The preview treats the text as untrusted. Raw HTML is reduced to formatting
@@ -271,7 +286,7 @@ flowchart TB
     page -->|Markdown text| renderer
     subgraph renderer ["markdown.min.js · unified"]
         direction LR
-        md["remark · Parse Markdown"] --> bridge["remark-rehype · Convert the tree"]
+        md["remark · Markdown and math"] --> bridge["remark-rehype · Convert the tree"]
         bridge --> html["rehype · Produce HTML"]
     end
     renderer -->|HTML| clean["sanitize.js · Filter HTML and remote images"]
@@ -289,6 +304,7 @@ We use individual plugins from the remark and rehype projects.
 | Tree conversion | [`remark-rehype`](https://github.com/remarkjs/remark-rehype) 11.1.2 |
 | [rehype](https://github.com/rehypejs/rehype) | [`rehype-raw`](https://github.com/rehypejs/rehype-raw) 7.0.0, [`rehype-attr`](https://github.com/jaywcjlove/rehype-attr) 4.1.4, [`rehype-stringify`](https://github.com/rehypejs/rehype/tree/main/packages/rehype-stringify) 10.0.1 |
 | HTML plugins | [`rehype-ignore`](https://github.com/jaywcjlove/rehype-ignore) 2.0.3, [`rehype-rewrite`](https://github.com/jaywcjlove/rehype-rewrite) 4.0.4, [`rehype-video`](https://github.com/jaywcjlove/rehype-video) 2.3.3 |
+| Dollar formulas | [`remark-math`](https://github.com/remarkjs/remark-math) 6.0.0 |
 | Code and math | [`rehype-prism-plus`](https://github.com/timlrx/rehype-prism-plus) 2.0.2, [`rehype-katex`](https://github.com/remarkjs/remark-math/tree/main/packages/rehype-katex) 7.0.1 |
 
 ### Updating the renderer

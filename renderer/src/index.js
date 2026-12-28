@@ -2,6 +2,7 @@
 import { unified } from 'unified';
 import { VFile } from 'vfile';
 import parse from 'remark-parse';
+import { dollarMath, keepLiteralCode } from '../dollar-math.js';
 import gfm from 'remark-gfm';
 import toHast from 'remark-rehype';
 import highlight from 'rehype-prism-plus';
@@ -61,7 +62,7 @@ function markFormula(node, parent) {
 export default function render(source = '', options = {}) {
   const {
     remarkPlugins = [], rehypePlugins = [], filterPlugins, rewrite,
-    remarkRehypeOptions, showLineNumbers = true, katexOptions = {}, hastNode
+    remarkRehypeOptions, showLineNumbers = true, katexOptions = {}, hastNode, dollarFormulas = false
   } = options;
 
   function plugins(stage, list) {
@@ -77,13 +78,14 @@ export default function render(source = '', options = {}) {
   // highlighting very long code blocks. Run rewrite before KaTeX creates DOM.
   const processor = unified()
     .use(parse)
-    .use(plugins('remark', [gfm, ...remarkPlugins]))
+    .use(plugins('remark', [gfm, ...(dollarFormulas ? [dollarMath] : []), ...remarkPlugins]))
     // Raw HTML stays in the tree until main.js sanitizes the resulting HTML
     // in an inert template. Never insert the return value directly into a page.
     .use(toHast, { ...remarkRehypeOptions, allowDangerousHtml: true })
     .use(plugins('rehype', [
       [highlight, { ignoreMissing: true, showLineNumbers }],
       raw,
+      ...(dollarFormulas && /<(?:code|pre)\b/i.test(source) ? [keepLiteralCode] : []),
       [compatibleVideo, { test: url => /\.(mp4|mov)|[?&]rehype=video/i.test(url) }],
       [attributes, { properties: 'attr', codeBlockParames: false }],
       ignore,

@@ -292,6 +292,7 @@ const markdownPage = (() => {
     const buttons = new WeakSet();
     const options = {
         katexOptions,
+        dollarFormulas: true,
         filterPlugins: choosePlugins,
         rehypePlugins: [keepCode],
         rewrite: (node, index, parent) => {

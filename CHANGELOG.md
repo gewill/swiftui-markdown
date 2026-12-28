@@ -41,6 +41,8 @@ adds on top of that baseline.
 
 ### Added
 
+- Paired `$$` formulas in text and display blocks. Markdown handles the syntax,
+  keeping code, single-dollar prices and source lines intact.
 - `markdownAllowsRemoteImages(_:)`.
 - `Markdown.prewarm()`, which loads a page ahead of the first preview.
 - `MarkdownScrollProxy` and `markdownScrollProxy(_:)`, which keep a preview and

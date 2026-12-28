@@ -12,6 +12,8 @@
 /// a line makes the whole document one piece: raw HTML, link and footnote
 /// definitions, and fences that are indented or nested.
 function markdownCuts(text) {
+    // A display formula may include blank lines that look like block cuts.
+    if (/(?:^|[ \t>])\$\$[ \t]*$/m.test(text)) return null;
     if (text.includes('<') || text.includes(']:') || text.includes('[^') || text.includes('\r')) return null;
     // The parser skips a byte order mark, but only where a text begins.
     if (text.includes('\uFEFF')) return null;

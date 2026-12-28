@@ -11,6 +11,90 @@ final class PreviewPageTests: XCTestCase {
         PreviewPage.discardSpare()
     }
 
+    func testDollarFormulasUseMarkdownSyntax() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            const documents = [
+                ['before $$x_1 + y_1$$ after', 1, 0],
+                ['$$x$$\nnext', 1, 0],
+                ['$$a_1$$', 1, 1],
+                ['$$a$$\n\ntext $$b$$', 2, 1],
+                ['花了$$，又花了$$', 0, 0],
+                ['人均 $$100$$ 元', 0, 0],
+                ['a <code>$$x$$</code> $$y$$', 1, 0],
+                ['![fee $$x$$](https://e.org/a.png)', 0, 0],
+                ['$$\nDear diary 100% sure, tell nobody\n$$\n\n$$\nx\n$$', 1, 1],
+                ['$$\nx_1\n\ny_1\n$$\n\nafter', 1, 1],
+                ['> $$\n> x\n> $$\n\nafter', 1, 1],
+                ['- $$\n  x\n  $$\n\nafter', 1, 1],
+                ['paid $5 and $10, `$$x$$`', 0, 0],
+                ['```\n$$x$$\n```', 0, 0],
+                ['\\$$x$$', 0, 0]
+            ];
+            for (const [text, count, displays] of documents) {
+                markdownPage.render(text);
+                if (root.querySelectorAll('.katex').length !== count || root.querySelectorAll('.katex-display').length !== displays)
+                    return JSON.stringify([text, root.innerHTML]);
+                if (text.endsWith('after') && !root.textContent.includes('after')) return 'missing after';
+            }
+            markdownPage.render('before $$' + 'x'.repeat(30000) + '$$ after');
+            if (root.querySelector('.katex') || !root.textContent.includes('after')) return 'unbounded formula';
+            markdownPage.render('before $$\\frac{$$ after');
+            return root.querySelector('.katex-error') && root.textContent.includes('after') ? 'kept' : 'broken';
+        })()
+        """#)
+        XCTAssertEqual(result, "kept")
+    }
+
+    func testUnclosedDollarsKeepFollowingMarkdown() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            for (const text of ['$$\nx\n\n## after\n\n**kept**', '> $$\n> x\n\n## after\n\n**kept**']) {
+                markdownPage.render(text);
+                if (root.querySelector('.katex') || !root.textContent.includes('$$') ||
+                    root.querySelector('h2')?.textContent !== 'after' || root.querySelector('strong')?.textContent !== 'kept')
+                    return root.innerHTML;
+            }
+            return 'kept';
+        })()
+        """#)
+        XCTAssertEqual(result, "kept")
+    }
+
+    func testDollarFormulasKeepSourceLinesAfterEdits() async throws {
+        let view = try await makeVisibleView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            const math = '$$\nx_1\n\ny_1\n$$';
+            const documents = ['head\n\n' + math + '\n\nafter', 'new\n\nhead\n\n' + math + '\n\nafter',
+                'head\n\n$$x_1$$\n\nafter', 'head\n\n$$\n\n## after', 'head\n\n' + math + '\n\nafter'];
+            const lineOf = element => {
+                const box = element.getBoundingClientRect();
+                return Math.floor(markdownScrollSync.lineAt(element, box.left + 1, box.top + 1));
+            };
+            for (const text of documents) {
+                markdownPage.render(text, 2);
+                const last = root.lastElementChild;
+                const wanted = text.split('\n').length - 1;
+                if (lineOf(last) !== wanted) return `${lineOf(last)} instead of ${wanted}`;
+                const formula = root.querySelector('.katex');
+                if (formula) {
+                    const wantedMath = text.slice(0, text.indexOf('$$')).split('\n').length - 1;
+                    if (lineOf(formula) !== wantedMath) return `formula ${lineOf(formula)} instead of ${wantedMath}`;
+                }
+                const current = root.innerHTML;
+                markdownPage.clear();
+                markdownPage.render(text, 1e9);
+                if (current !== root.innerHTML) return 'partial render differs';
+            }
+            return 'right';
+        })()
+        """#)
+        XCTAssertEqual(result, "right")
+    }
+
     // MARK: - Content arrives intact
 
     func testAnyTextReachesThePage() async throws {
