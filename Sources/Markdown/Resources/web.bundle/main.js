@@ -211,7 +211,7 @@ const markdownPage = (() => {
         const long = [];
         const hide = () => function visit(node) {
             if (node.tagName !== 'pre') return node.children?.forEach(visit);
-            if (codeText(node).replace(/\n$/, '').split('\n').length <= 2000) return;
+            if (codeText(node).replace(/\n$/, '').split('\n').length <= 1000) return;
             node.tagName = 'long-pre';
             long.push(node);
         };
