@@ -87,8 +87,8 @@ const markdownPage = (() => {
         return tags;
     }
 
-    // What can hold tags in the middle of a sentence.
-    const holdsPhrases = new Set(['paragraph', 'heading', 'tableCell', 'emphasis', 'strong', 'delete', 'link', 'linkReference']);
+    // What holds a sentence, with each of its tags in a node of its own.
+    const sentences = new Set(['paragraph', 'heading', 'tableCell']);
 
     /// Someone who writes about a <select> does not mean one. Without its end it
     /// would take the rest of the document with it, so it is shown as text.
@@ -98,25 +98,41 @@ const markdownPage = (() => {
         // The part of a <details> that folds is often written as Markdown, with
         // the tags around it in different blocks.
         const closingDetails = new Map();
-        // The nodes after which nothing in the sentence is HTML any more.
-        const beforeText = new WeakSet();
-        const shown = new WeakSet();
-        const showAsText = node => {
-            if (shown.has(node)) return;
-            shown.add(node);
-            node.children?.forEach(showAsText);
-            if (node.type === 'html') node.value = node.value.replace(/</g, '&lt;');
+        // Tags in a sentence that a <textarea> or its like makes text.
+        const isText = new WeakSet();
+        // Reads them in order: up to its end, or to that of the sentence, such a
+        // tag takes whatever comes as text.
+        const readSentence = (sentence, showsAll) => {
+            const nodes = [];
+            const collect = node => node.type === 'html' ? nodes.push(node) : node.children?.forEach(collect);
+            collect(sentence);
+            const tags = nodes.map(node => tagsIn(node.value, true)[0]);
+            const lastEnd = new Map();
+            tags.forEach((tag, index) => { if (tag?.isClosing) lastEnd.set(tag.name, index); });
+            for (let index = 0; index < nodes.length; index += 1) {
+                const tag = tags[index];
+                if (!tag || tag.isClosing || !verbatim.has(tag.name)) continue;
+                if (showsAll || !(lastEnd.get(tag.name) > index)) {
+                    for (const node of nodes.slice(index)) {
+                        node.value = node.value.replace(/</g, '&lt;');
+                        isText.add(node);
+                    }
+                    return;
+                }
+                for (index += 1; !(tags[index]?.isClosing && tags[index].name === tag.name); index += 1) isText.add(nodes[index]);
+            }
         };
         // From the end to the start. Returns the closing tags in `node` that
         // have nothing to close in there.
         const visit = (node, showsAll) => {
+            if (sentences.has(node.type)) readSentence(node, showsAll);
             const closing = new Map();
             const countsOf = name => name === 'details' ? closingDetails : closing;
             const count = (name, change) => countsOf(name).set(name, (countsOf(name).get(name) || 0) + change);
             for (const child of node.children.slice().reverse()) {
                 // Notes move to the end of the page, away from what could close them.
                 if (child.children) visit(child, showsAll || child.type === 'footnoteDefinition').forEach((number, name) => count(name, number));
-                if (child.type !== 'html') continue;
+                if (child.type !== 'html' || isText.has(child)) continue;
                 const { value } = child;
                 let parts = [];
                 let rest = value.length;
@@ -130,7 +146,6 @@ const markdownPage = (() => {
                         // What follows was no HTML in there, and still is none.
                         parts = [];
                         textStart = index;
-                        beforeText.add(child);
                     } else {
                         // Its attributes may hold more that looks like a tag.
                         parts.push(value.slice(end, rest), value.slice(index, end).replace(/</g, '&lt;'));
@@ -138,11 +153,6 @@ const markdownPage = (() => {
                     rest = index;
                 }
                 child.value = value.slice(0, rest) + parts.reverse().join('') + value.slice(textStart).replace(/</g, '&lt;');
-            }
-            const first = holdsPhrases.has(node.type) ? node.children.findIndex(child => beforeText.has(child)) : -1;
-            if (first >= 0) {
-                beforeText.add(node);
-                node.children.slice(first + 1).forEach(showAsText);
             }
             return closing;
         };
@@ -200,7 +210,7 @@ const markdownPage = (() => {
         const long = [];
         const hide = () => function visit(node) {
             if (node.tagName !== 'pre') return node.children?.forEach(visit);
-            if (codeText(node).trimEnd().split('\n').length <= 2000) return;
+            if (codeText(node).replace(/\n$/, '').split('\n').length <= 2000) return;
             node.tagName = 'long-pre';
             long.push(node);
         };
@@ -208,6 +218,17 @@ const markdownPage = (() => {
         // Another one takes any link with ".mp4" or ".mov" somewhere in it for a
         // film, and what the link says is gone. It has a test to find them.
         return [hide, highlight, show, ...others.filter(plugin => !plugin[1]?.test)];
+    }
+
+    /// Whether a formula is, counting the line breaks that the parser puts around
+    /// elements. Leaves some for what belongs to the block, such as its copy button.
+    function isTooLong(formula) {
+        let room = maxFormula + 100;
+        const visit = node => {
+            room -= node.children ? 2 : (node.value || '').length;
+            return room < 0 || (node.children || []).some(visit);
+        };
+        return visit(formula);
     }
 
     /// Code is a formula if it says so with "KaTeX:". The parser would take
@@ -218,7 +239,7 @@ const markdownPage = (() => {
             if (node.tagName !== 'code') return node.children?.forEach(visit);
             const text = codeText(node);
             const isFormula = /^katex:/i.test(text) || /language-katex/i.test(node.properties?.className);
-            if (isFormula ? text.trim().length > maxFormula + 'katex:'.length : /^katex/i.test(text)) node.tagName = 'kept-code';
+            if (isFormula ? isTooLong(node) : /^katex/i.test(text)) node.tagName = 'kept-code';
         };
     }
 
@@ -266,7 +287,7 @@ const markdownPage = (() => {
         katexOptions,
         filterPlugins: choosePlugins,
         rehypePlugins: [keepCode],
-        rewrite: node => {
+        rewrite: (node, index, parent) => {
             if (node.type !== 'element') return;
             if (node.tagName === 'kept-code') node.tagName = 'code';
             // Formulas and copy buttons are made after this. A document cannot
@@ -278,8 +299,9 @@ const markdownPage = (() => {
                     .filter(name => !/^(?:katex|copied|markdown-)/i.test(name));
                 // These make a formula of anything.
                 const isMath = name => /^(?:language-math|math-inline|math-display)$/.test(name);
-                const isTooLong = names.some(isMath) && codeText(node).trim().length > maxFormula;
-                node.properties[key] = isTooLong ? names.filter(name => !isMath(name)) : names;
+                // Of a code block the parser takes all.
+                const formula = node.tagName === 'code' && parent?.tagName === 'pre' ? parent : node;
+                node.properties[key] = names.some(isMath) && isTooLong(formula) ? names.filter(name => !isMath(name)) : names;
             }
             if (node.tagName === 'pre') {
                 const button = copyElement();
@@ -348,31 +370,35 @@ const markdownPage = (() => {
     }
 
     function renderPieces(text, pieceSize) {
-        let { head, tail, middle } = markdownPieces(pieces.map(piece => piece.source), text, pieceSize);
-        const parsePieces = (sources, kept) => {
-            macroLetters = kept.reduce((sum, piece) => sum + piece.macroLetters, 0);
-            return sources.map(source => {
-                const before = macroLetters;
-                const content = parse(source);
-                content.append('\n');
-                const isCut = macroLetters > maxMacroLetters;
-                return { source, nodes: Array.from(content.childNodes), macroLetters: macroLetters - before, isCut };
-            });
+        const { head, tail: unchanged, middle } = markdownPieces(pieces.map(piece => piece.source), text, pieceSize);
+        const parsePiece = source => {
+            const before = macroLetters;
+            const content = parse(source);
+            content.append('\n');
+            return { source, nodes: Array.from(content.childNodes), before, macroLetters: macroLetters - before };
         };
-        const unchanged = [...pieces.slice(0, head), ...pieces.slice(pieces.length - tail)];
-        let added = unchanged.some(piece => piece.isCut) ? null : parsePieces(middle, unchanged);
-        if (!added || (unchanged.length > 0 && added.some(piece => piece.isCut))) {
-            // Which macro is one too many depends on all that come before it.
-            const sources = list => list.map(piece => piece.source);
-            middle = [...sources(pieces.slice(0, head)), ...middle, ...sources(pieces.slice(pieces.length - tail))];
-            head = tail = 0;
-            added = parsePieces(middle, []);
-        }
+        const previous = pieces[head - 1];
+        macroLetters = head > 0 ? previous.before + previous.macroLetters : 0;
+        const added = middle.map(parsePiece);
+        // Which macro is one too many depends on all that come before it.
+        const isOver = letters => letters > maxMacroLetters;
+        const rest = pieces.slice(pieces.length - unchanged).map(piece => {
+            const isSame = piece.before === macroLetters || (isOver(piece.before) && isOver(macroLetters)) ||
+                !isOver(Math.max(piece.before, macroLetters) + piece.macroLetters);
+            if (!isSame) return parsePiece(piece.source);
+            piece.before = macroLetters;
+            macroLetters += piece.macroLetters;
+            return piece;
+        });
+        let tail = 0;
+        while (tail < unchanged && rest[unchanged - 1 - tail] === pieces[pieces.length - 1 - tail]) tail += 1;
+        added.push(...rest.slice(0, unchanged - tail));
         const replaced = pieces.slice(head, pieces.length - tail);
         const kept = pieces.slice(pieces.length - tail);
         const following = kept.flatMap(piece => piece.nodes)[0] || null;
 
-        reuseEqualNodes(replaced, added);
+        // Not if some of `added` was there before: a node has only one place.
+        if (tail === unchanged) reuseEqualNodes(replaced, added);
 
         const reused = new Set(added.flatMap(piece => piece.nodes));
         for (const node of replaced.flatMap(piece => piece.nodes)) {

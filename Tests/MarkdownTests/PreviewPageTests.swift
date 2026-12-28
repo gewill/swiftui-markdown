@@ -917,7 +917,12 @@ final class PreviewPageTests: XCTestCase {
             const all = [0, 1, 2, 3, 4].map(i => '```KaTeX\n\\def\\a{' + 'x'.repeat(100) + '}' + '\\a'.repeat(150) + '\n```\n\n' + `word${i} `.repeat(330) + '\n\n');
             const errors = () => Array.from(root.querySelectorAll('.katex, .katex-error'), element => element.className === 'katex' ? '.' : 'E').join('');
             const texts = [all, all.slice(4), all.slice(1), all, [...all.slice(0, 3), 'tail\n\n'], [...all.slice(0, 3), 'tail\n\n', ...all.slice(3)]];
-            return texts.map(text => { markdownPage.render(text.join('')); return errors(); }).join(' ');
+            const shown = texts.map(text => { markdownPage.render(text.join('')); return errors(); }).join(' ');
+            // Nor does typing below them take them all apart again.
+            markdownPage.render(all.join('') + 'end');
+            const formula = root.querySelector('.katex');
+            markdownPage.render(all.join('') + 'end of it');
+            return formula === root.querySelector('.katex') ? shown : 'rendered again';
         })()
         """#)
         XCTAssertEqual(result, "....E . .... ....E ... ....E")
@@ -1002,13 +1007,14 @@ final class PreviewPageTests: XCTestCase {
             }
             const cases = [['<!-- one\n\ntwo', '<!-- one two'], ['one <!-- two --> three', 'one three'], ['`<select>`\n\none', '<select> one'], ['one <style>two</style> three', 'one three'],
                 ['one <select title="</select>"> two\n\nthree', 'one <select title="</select>"> two three'], ['<details><select></details></select> one\n\ntwo', '<details><select></details></select> one two'],
-                ['<select><title></select></title> one\n\ntwo', 'one two'], ['a[^1]\n\n[^1]: <details><select></details></select> one', 'a1 Footnotes <details><select></details></select> one ↩'],
+                ['<select><title></select></title> one\n\ntwo', '<select> one two'], ['a[^1]\n\n[^1]: <details><select></details></select> one', 'a1 Footnotes <details><select></details></select> one ↩'],
                 ['<div title="one\ntwo\n\nthree', '<div title="one two three'], ['<div>\none <!-- two\n</div>\n\nthree', 'one <!-- two three'], ['a <select>b</select> c', 'a c'],
                 ['<col>\n\n# one\n\ntwo', 'one two'], ['<div x=a\u00a0y="><select>">\n\none', '<select>"> one'], ['<tr><td>one\n\ntwo', 'one two'],
                 ['a[^1] b[^2]\n\n[^1]: <textarea><select></textarea> one\n[^2]: two', 'a1 b2 Footnotes <textarea><select></textarea> one ↩ two ↩'],
                 ['<a title="<select>">one</a>\n\ntwo', 'one two'], ['<div title=\'>\' a=b"c>one</div>\n\ntwo', 'one two'],
                 ['<details><summary>one</summary>\n\n- two</details>\n\nthree', 'one three'], ['<details><summary>one</summary>\n\ntwo\n\n</details>\n\nthree <details> four', 'one three <details> four'],
                 ['one <details><summary>two</summary>\n\nthree\n\n</details>\n\nfour', 'one two four'], ['one <select> two\n\nthree\n\n</select> four', 'one <select> two three four'],
+                ['one <textarea><title></textarea> two\n\nthree', 'one two three'], ['one <title><textarea></title> two <textarea> <b>three</b>', 'one two <textarea> <b>three</b>'],
                 ['a <textarea>one<input value=two>three\n\n<b>four</b>', 'a <textarea>one<input value=two>three four'], ['a **<title>** one <b>two</b>\n\nthree', 'a <title> one <b>two</b> three'],
                 ['<textarea>one <input value="two"> three', '<textarea>one <input value="two"> three'], ['a[^1]\n\n[^1]: <textarea><input value=two></textarea>', 'a1 Footnotes <textarea><input value=two></textarea> ↩']];
             for (const [text, wanted] of cases) {
@@ -1040,10 +1046,19 @@ final class PreviewPageTests: XCTestCase {
                 if (root.querySelectorAll('.highlight-line').length !== (lines.includes('{') ? 0 : 2) || performance.now() - start > 2000) slow.push(lines.slice(0, 20));
             }
             // Every way to write a formula, and a macro of one very long letter.
-            for (const text of ['```math\nY\n```', '<span class="math-inline">Y</span>', '<b>Y</b><!--rehype:class=math-inline-->', '```KaTeX\nY\n```']) {
+            for (const text of ['```math\nY\n```', '<span class="math-inline">Y</span>', '<b>Y</b><!--rehype:class=math-inline-->', '```KaTeX\nY\n```',
+                '<pre><code class="language-math">x</code>Y</pre>']) {
                 markdownPage.render(text.replace('Y', 'x'.repeat(30000)));
                 if (root.querySelector('.katex') || root.textContent.trim().length < 30000) slow.push(text);
+                markdownPage.render(text.replace('Y', 'x'.repeat(20000)));
+                if (!text.startsWith('<') && !root.querySelector('.katex')) slow.push('short ' + text);
             }
+            for (const text of ['<span class="math-inline">' + 'x<br>'.repeat(10001) + 'y</span>', '```KaTeX\nx' + '\u3000'.repeat(20200) + '\n```']) {
+                markdownPage.render(text);
+                if (root.querySelector('.katex')) slow.push(text.slice(0, 30));
+            }
+            markdownPage.render('```js\nx' + '\n'.repeat(9999) + '\n```');
+            if (root.querySelector('.code-line')) slow.push('empty lines');
             markdownPage.render('```KaTeX\n\\def\\a{\\verb|' + 'x'.repeat(700) + '|}' + '\\a'.repeat(100) + '\n```');
             if (!root.querySelector('.katex-error')) slow.push('verb');
             const big = { table: '|' + 'a|'.repeat(2000) + '\n|' + '-|'.repeat(2000) + '\n' + '|\n'.repeat(2000), code: '```js\n' + 'a\n'.repeat(20000) + '```',
