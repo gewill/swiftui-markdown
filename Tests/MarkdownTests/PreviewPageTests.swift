@@ -536,6 +536,40 @@ final class PreviewPageTests: XCTestCase {
         XCTAssertEqual(result, "right")
     }
 
+    /// Knowing the lines must not change what is shown, nor take longer the more
+    /// spaces there are.
+    func testLinesOfUnusualTexts() async throws {
+        let view = try await makeVisibleView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            for (const [text, wanted] of [['<pre><code>a&#10;b\nc</code></pre>', 'a\nb\nc'], ['<pre>a&#13;&#10;b</pre>', 'a\nb'], ['a&#xad;b\nc', 'a\u00adb\nc']]) {
+                markdownPage.render(text);
+                if (root.textContent.trim() !== wanted) return JSON.stringify([text, root.textContent]);
+            }
+            markdownPage.render('aa&#13;&#10;bb&#13;&#10;<i>cc</i>');
+            const box = root.querySelector('i').getBoundingClientRect();
+            const line = markdownScrollSync.lineAt(root.querySelector('i'), box.left + 3, box.top + box.height / 2);
+            if (line !== 0) return 'references ' + line;
+            // The text goes on behind the tag, on the same line.
+            markdownPage.render('<div>a</div>' + 'word '.repeat(6000) + '\n\nlast');
+            const height = document.documentElement.scrollHeight, half = markdownScrollSync.offsetForLine(0.5);
+            if (Math.abs(half - height / 2) > 100) return `half ${half} of ${height}`;
+            // As tall as before, but not where it was.
+            markdownPage.render('w  \n'.repeat(200) + 'w');
+            markdownPage.setStyle({ paddingTop: '16px', paddingBottom: '496px' }, {});
+            const before = markdownScrollSync.offsetForLine(100);
+            markdownPage.setStyle({ paddingTop: '496px', paddingBottom: '16px' }, {});
+            const moved = markdownScrollSync.offsetForLine(100) - before;
+            if (Math.abs(moved - 480) > 2) return 'moved ' + moved;
+            markdownPage.render('<div>a</div>\nbb' + ' '.repeat(100000) + 'cc\n\nlast');
+            const start = performance.now();
+            markdownScrollSync.offsetForLine(3);
+            return performance.now() - start < 1000 ? 'right' : 'slow';
+        })()
+        """#)
+        XCTAssertEqual(result, "right")
+    }
+
     /// The lines of one paragraph can have very different heights.
     func testLinesOfAParagraphAreFoundWhereTheyAre() async throws {
         let view = try await makeVisibleView()

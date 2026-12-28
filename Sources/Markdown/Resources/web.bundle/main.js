@@ -435,6 +435,7 @@ const markdownPage = (() => {
                 if (value === null) document.documentElement.style.removeProperty(name);
                 else document.documentElement.style.setProperty(name, value);
             }
+            markdownScrollSync.layoutChanged();
         });
     }
 
