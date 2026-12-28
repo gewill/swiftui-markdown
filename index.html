@@ -431,13 +431,13 @@ proxy.scroll(toLine: 12.5)
 </span></code><div onclick="copied(this)" data-code="xcodebuild docbuild -scheme Markdown -destination &#x27;generic/platform=macOS&#x27;
 " class="copied"><svg class="octicon-copy" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor" height="12" width="12"><path fill-rule="evenodd" d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 010 1.5h-1.5a.25.25 0 00-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 00.25-.25v-1.5a.75.75 0 011.5 0v1.5A1.75 1.75 0 019.25 16h-7.5A1.75 1.75 0 010 14.25v-7.5z"></path><path fill-rule="evenodd" d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0114.25 11h-7.5A1.75 1.75 0 015 9.25v-7.5zm1.75-.25a.25.25 0 00-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 00.25-.25v-7.5a.25.25 0 00-.25-.25h-7.5z"></path></svg><svg class="octicon-check" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor" height="12" width="12"><path fill-rule="evenodd" d="M13.78 4.22a.75.75 0 010 1.06l-7.25 7.25a.75.75 0 01-1.06 0L2.22 9.28a.75.75 0 011.06-1.06L6 10.94l6.72-6.72a.75.75 0 011.06 0z"></path></svg></div></pre>
     <p>
-      The <a href="https://github.com/gewill/swiftui-markdown/blob/cbd5533c7ce4558e14780c09902183fab1709216/CHANGELOG.md">changelog</a> tracks changes since this fork synced with
+      The <a href="https://github.com/gewill/swiftui-markdown/blob/6177c25b14acce2bd79e78228bbf1d6973481708/CHANGELOG.md">changelog</a> tracks changes since this fork synced with
       <a href="https://github.com/jaywcjlove/swiftui-markdown/commit/2ce968ffe518627dd1eb0265f3c6d68896aec193">upstream commit <code>2ce968f</code></a>,
       which includes <a href="https://github.com/jaywcjlove/swiftui-markdown/releases/tag/v1.1.0">v1.1.0</a>.
     </p>
     <h2 id="renderer-and-dependencies"><a class="anchor" aria-hidden="true" tabindex="-1" href="#renderer-and-dependencies"><span class="octicon octicon-link"></span></a>Renderer and dependencies</h2>
     <p>
-      This repository maintains the <a href="https://github.com/gewill/swiftui-markdown/blob/cbd5533c7ce4558e14780c09902183fab1709216/renderer/src/index.js">rendering pipeline</a>
+      This repository maintains the <a href="https://github.com/gewill/swiftui-markdown/blob/6177c25b14acce2bd79e78228bbf1d6973481708/renderer/src/index.js">rendering pipeline</a>
       adapted from <a href="https://github.com/jaywcjlove/markdown-to-html/releases/tag/v3.0.6"><code>@wcj/markdown-to-html</code> 3.0.6</a>.
       We depend directly on the plugins and can update them independently.
       SwiftPM copies the prebuilt <code>web.bundle</code> into the app. Only maintainers
@@ -447,8 +447,8 @@ proxy.scroll(toLine: 12.5)
       <img src="renderer.svg" alt="From the SwiftUI web view through unified to sanitized HTML">
     </p>
     <p>
-      The <a href="https://github.com/gewill/swiftui-markdown/blob/cbd5533c7ce4558e14780c09902183fab1709216/renderer/package.json">manifest</a> pins the modules in this table.
-      The <a href="https://github.com/gewill/swiftui-markdown/blob/cbd5533c7ce4558e14780c09902183fab1709216/renderer/package-lock.json">lockfile</a> records the complete dependency tree.
+      The <a href="https://github.com/gewill/swiftui-markdown/blob/6177c25b14acce2bd79e78228bbf1d6973481708/renderer/package.json">manifest</a> pins the modules in this table.
+      The <a href="https://github.com/gewill/swiftui-markdown/blob/6177c25b14acce2bd79e78228bbf1d6973481708/renderer/package-lock.json">lockfile</a> records the complete dependency tree.
       We use individual plugins from the remark and rehype projects.
     </p>
     <table>
@@ -487,10 +487,10 @@ proxy.scroll(toLine: 12.5)
     </table>
     <h3 id="updating-the-renderer"><a class="anchor" aria-hidden="true" tabindex="-1" href="#updating-the-renderer"><span class="octicon octicon-link"></span></a>Updating the renderer</h3>
     <p>
-      <a href="https://github.com/gewill/swiftui-markdown/blob/cbd5533c7ce4558e14780c09902183fab1709216/renovate.json">Renovate</a> is configured to propose dependency and lockfile
+      <a href="https://github.com/gewill/swiftui-markdown/blob/6177c25b14acce2bd79e78228bbf1d6973481708/renovate.json">Renovate</a> is configured to propose dependency and lockfile
       updates without merging them. Enable the <a href="https://github.com/apps/renovate">Renovate GitHub App</a>
       for this fork to receive PRs. Review the releases and rebuild on the update
-      branch using the <a href="https://github.com/gewill/swiftui-markdown/blob/cbd5533c7ce4558e14780c09902183fab1709216/renderer/.node-version">pinned Node.js version</a>. From the
+      branch using the <a href="https://github.com/gewill/swiftui-markdown/blob/6177c25b14acce2bd79e78228bbf1d6973481708/renderer/.node-version">pinned Node.js version</a>. From the
       repository root, run
     </p>
     <pre class="language-sh"><code class="language-sh code-highlight"><span class="code-line line-number" line="1"><span class="token function">npm</span> <span class="token parameter variable">--prefix</span> renderer ci --ignore-scripts
@@ -506,11 +506,11 @@ swift test --filter PreviewPageTests
 " class="copied"><svg class="octicon-copy" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor" height="12" width="12"><path fill-rule="evenodd" d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 010 1.5h-1.5a.25.25 0 00-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 00.25-.25v-1.5a.75.75 0 011.5 0v1.5A1.75 1.75 0 019.25 16h-7.5A1.75 1.75 0 010 14.25v-7.5z"></path><path fill-rule="evenodd" d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0114.25 11h-7.5A1.75 1.75 0 015 9.25v-7.5zm1.75-.25a.25.25 0 00-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 00.25-.25v-7.5a.25.25 0 00-.25-.25h-7.5z"></path></svg><svg class="octicon-check" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor" height="12" width="12"><path fill-rule="evenodd" d="M13.78 4.22a.75.75 0 010 1.06l-7.25 7.25a.75.75 0 01-1.06 0L2.22 9.28a.75.75 0 011.06-1.06L6 10.94l6.72-6.72a.75.75 0 011.06 0z"></path></svg></div></pre>
     <p>
       Update this table when a direct dependency changes. Include the manifest,
-      lockfile, <a href="https://github.com/gewill/swiftui-markdown/blob/cbd5533c7ce4558e14780c09902183fab1709216/Sources/Markdown/Resources/web.bundle/markdown.min.js">bundle</a>,
-      <a href="https://github.com/gewill/swiftui-markdown/blob/cbd5533c7ce4558e14780c09902183fab1709216/Sources/Markdown/Resources/web.bundle/katex.css">formula styles</a> and
-      <a href="https://github.com/gewill/swiftui-markdown/blob/cbd5533c7ce4558e14780c09902183fab1709216/Sources/Markdown/Resources/web.bundle/markdown.NOTICES.txt">notices</a> in the
-      same change. <a href="https://github.com/gewill/swiftui-markdown/blob/cbd5533c7ce4558e14780c09902183fab1709216/.github/workflows/test.yml">CI</a> checks the generated files and
-      rendering snapshots. See the <a href="https://github.com/gewill/swiftui-markdown/blob/cbd5533c7ce4558e14780c09902183fab1709216/renderer/README.md">maintainer guide</a> for
+      lockfile, <a href="https://github.com/gewill/swiftui-markdown/blob/6177c25b14acce2bd79e78228bbf1d6973481708/Sources/Markdown/Resources/web.bundle/markdown.min.js">bundle</a>,
+      <a href="https://github.com/gewill/swiftui-markdown/blob/6177c25b14acce2bd79e78228bbf1d6973481708/Sources/Markdown/Resources/web.bundle/katex.css">formula styles</a> and
+      <a href="https://github.com/gewill/swiftui-markdown/blob/6177c25b14acce2bd79e78228bbf1d6973481708/Sources/Markdown/Resources/web.bundle/markdown.NOTICES.txt">notices</a> in the
+      same change. <a href="https://github.com/gewill/swiftui-markdown/blob/6177c25b14acce2bd79e78228bbf1d6973481708/.github/workflows/test.yml">CI</a> checks the generated files and
+      rendering snapshots. See the <a href="https://github.com/gewill/swiftui-markdown/blob/6177c25b14acce2bd79e78228bbf1d6973481708/renderer/README.md">maintainer guide</a> for
       comparisons with a previous release and the two compatibility pins.
     </p>
     <h2 id="configure"><a class="anchor" aria-hidden="true" tabindex="-1" href="#configure"><span class="octicon octicon-link"></span></a>Configure</h2>
