@@ -112,7 +112,11 @@
         if (!anchor || !anchor.node.isConnected) return;
         const box = boxOf(anchor);
         let distance = box.top + anchor.fraction * box.height - anchor.viewportFraction * window.innerHeight;
-        if (isScrolled) distance += window.scrollY - anchor.scrollY;
+        if (isScrolled) {
+            // A page that got shorter was pulled up by that, not by the reader.
+            const end = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+            distance += window.scrollY - Math.min(anchor.scrollY, end);
+        }
         // Scrolling to the same place would still stop a page that is coasting.
         if (Math.abs(distance) >= 0.5) window.scrollTo(window.scrollX, window.scrollY + distance);
         markdownScrollSync.expectScroll();

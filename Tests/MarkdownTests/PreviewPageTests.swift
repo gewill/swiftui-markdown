@@ -1034,6 +1034,21 @@ final class PreviewPageTests: XCTestCase {
         try await wait(view, place)
     }
 
+    /// A page that gets shorter than where it stands is pulled up by WebKit.
+    func testShrinkingContentKeepsThePlace() async throws {
+        let view = try await makeVisibleView()
+        view.setContent("![](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)\n\n" + String(repeating: "text\n\n", count: 60))
+        try await wait(view, "root.querySelectorAll('p').length === 61")
+        _ = try await evaluate(view, "root.querySelector('img').style.height = '3000px'")
+        try await wait(view, "document.documentElement.scrollHeight > 3000")
+        _ = try await evaluate(view, "scrollTo(0, 1e6)")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        _ = try await evaluate(view, "root.querySelector('img').style.height = '100px'")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let place = try await evaluate(view, "scrollY > 100 && scrollY + innerHeight + 2 > document.documentElement.scrollHeight")
+        XCTAssertEqual(place, "true")
+    }
+
     /// What arrives further down in the same paragraph leaves the text alone.
     func testLateContentBelowDoesNotMoveThePage() async throws {
         let view = try await makeVisibleView()
