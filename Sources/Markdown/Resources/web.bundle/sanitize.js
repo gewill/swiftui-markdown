@@ -98,7 +98,10 @@ const sanitizeMarkdown = (() => {
     /// before anything has been taken apart.
     return (html, { allowsRemoteImages = false, inspect } = {}) => {
         const template = document.createElement('template');
-        template.innerHTML = html;
+        // What comes first decides how a template reads the rest: after a <col> it
+        // would only take columns.
+        template.innerHTML = '<br>' + html;
+        template.content.firstChild.remove();
         unwrapForms(template.content);
         inspect?.(template.content);
         for (const element of template.content.querySelectorAll(droppedTags.replace(/ /g, ','))) element.remove();

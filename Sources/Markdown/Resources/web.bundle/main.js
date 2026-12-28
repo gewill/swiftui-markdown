@@ -13,8 +13,10 @@ const markdownPage = (() => {
     // The ones in which other tags are no tags.
     const verbatim = new Set('script style iframe noframes noembed title textarea xmp'.split(' '));
     // Follows the document on its way through the parser. A name the document
-    // cannot guess, or it could bring its own.
+    // cannot guess, or it could bring its own. Another mark goes ahead, since what
+    // comes first decides how the rest is read: after a <col> only as columns.
     const endMark = 'end-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16)).join('');
+    const startMark = `start-${endMark}`;
 
     const skip = (pattern, text, index) => {
         pattern.lastIndex = index;
@@ -22,7 +24,7 @@ const markdownPage = (() => {
     };
 
     /// Where the tag or comment at `start` ends, the way a browser reads it, or
-    /// -1 if it does not.
+    /// -1 if it does not. HTML has fewer spaces than \s.
     function tagEnd(text, start) {
         const after = (end, from) => {
             const index = text.indexOf(end, from);
@@ -35,27 +37,29 @@ const markdownPage = (() => {
             return close > start + 4 ? close : -1;
         }
         if (!/[a-z]/i.test(text[text[start + 1] === '/' ? start + 2 : start + 1] || '')) return after('>', start + 2);
-        let index = skip(/\/?[^\s/>]*/y, text, start + 1);
+        let index = skip(/\/?[^\t\n\f\r />]*/y, text, start + 1);
         while (index < text.length) {
-            index = skip(/[\s/]*/y, text, index);
+            index = skip(/[\t\n\f\r /]*/y, text, index);
             if (text[index] === '>') return index + 1;
-            index = skip(/=?[^\s/>=]*/y, text, index);
-            const value = skip(/\s*=\s*/y, text, index);
+            index = skip(/=?[^\t\n\f\r />=]*/y, text, index);
+            const value = skip(/[\t\n\f\r ]*=[\t\n\f\r ]*/y, text, index);
             if (value === index) continue;
             if (text[value] === '"' || text[value] === "'") {
                 index = after(text[value], value + 1);
                 if (index < 0) return -1;
             } else {
-                index = skip(/[^\s>]*/y, text, value);
+                index = skip(/[^\t\n\f\r >]*/y, text, value);
             }
         }
         return -1;
     }
 
-    /// The swallowing tags in a piece of HTML, and those that never end.
-    function tagsIn(text) {
+    /// The swallowing tags in a piece of HTML, and those that never end. With
+    /// `showsAll` also the ones that are only text as long as the tag around them
+    /// is a tag.
+    function tagsIn(text, showsAll) {
         const tags = [];
-        const start = /<(?:(\/?)([a-z][^\s/>]*)|[!?/])/gi;
+        const start = /<(?:(\/?)([a-z][^\t\n\f\r />]*)|[!?/])/gi;
         const lacksEnd = new Set();
         let unended = 0;
         for (let match = start.exec(text); match; match = start.exec(text)) {
@@ -72,8 +76,8 @@ const markdownPage = (() => {
             start.lastIndex = end;
             if (!swallowing.has(name)) continue;
             tags.push({ index, name, end, isClosing: slash === '/', isEnded: true });
-            if (slash || !verbatim.has(name) || lacksEnd.has(name)) continue;
-            const closing = new RegExp(`</${name}(?=[\\s/>])`, 'gi');
+            if (slash || showsAll || !verbatim.has(name) || lacksEnd.has(name)) continue;
+            const closing = new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, 'gi');
             closing.lastIndex = end;
             const found = closing.exec(text);
             if (found) start.lastIndex = found.index;
@@ -99,7 +103,7 @@ const markdownPage = (() => {
                 const { value } = child;
                 const parts = [];
                 let rest = value.length;
-                for (const { index, name, end, isClosing, isEnded } of tagsIn(value).reverse()) {
+                for (const { index, name, end, isClosing, isEnded } of tagsIn(value, showsAll).reverse()) {
                     if (isEnded && !showsAll && (isClosing || closing.get(name) > 0)) {
                         count(name, isClosing ? 1 : -1);
                         continue;
@@ -114,6 +118,7 @@ const markdownPage = (() => {
         };
         return tree => {
             visit(tree, showsAll);
+            tree.children.unshift({ type: 'html', value: `<wbr id="${startMark}">` });
             tree.children.push({ type: 'html', value: `<wbr id="${endMark}">` });
         };
     }
@@ -151,8 +156,14 @@ const markdownPage = (() => {
             // has the last word: if the mark is not where it was put, neither is
             // the text before it.
             const mark = content.getElementById(endMark);
-            if (!showsAll && (!mark || mark.closest('details,svg,rp'))) return parse(source, true);
-            mark?.remove();
+            if (!mark || mark.closest('details,svg,rp')) {
+                if (showsAll) throw new Error('the end is missing');
+                return parse(source, true);
+            }
+            mark.remove();
+            const start = content.getElementById(startMark);
+            if (start?.nextSibling?.nodeType === Node.TEXT_NODE) start.nextSibling.data = start.nextSibling.data.replace(/^\n/, '');
+            start?.remove();
         }
         return content;
     }
@@ -264,13 +275,19 @@ const markdownPage = (() => {
         element.textContent = css;
     }
 
+    // Ways to put something into a formula that nobody can see.
+    const hiding = /\\(?:[hv]?phantom|[gex]?def|let|(?:re)?newcommand|providecommand|(?:text)?color)(?![a-z])/i;
+
     /// What is seen is what is copied. A block that is a formula and nothing else
-    /// is copied as it was written.
+    /// is copied as it was written, but for its comments.
     function textOf(block) {
         const formula = block.querySelector('.katex');
         const isWhole = formula && Array.from(block.childNodes).every(node =>
             node.textContent.trim() === '' || (node.contains(formula) && node.textContent === formula.textContent));
-        if (isWhole && formula.getClientRects().length > 0) return formula.querySelector('annotation').textContent;
+        if (isWhole && formula.getClientRects().length > 0) {
+            const source = formula.querySelector('annotation').textContent;
+            if (!hiding.test(source)) return source.replace(/\\[^]|%.*/g, part => part[0] === '%' ? '' : part);
+        }
         // Without the MathML, which repeats every formula out of sight.
         block.classList.add('markdown-copying');
         const text = block.innerText;

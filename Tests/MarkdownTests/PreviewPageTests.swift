@@ -878,6 +878,8 @@ final class PreviewPageTests: XCTestCase {
                 ['one <select title="</select>"> two\n\nthree', 'one <select title="</select>"> two three'], ['<details><select></details></select> one\n\ntwo', '<details><select></details></select> one two'],
                 ['<select><title></select></title> one\n\ntwo', 'one two'], ['a[^1]\n\n[^1]: <details><select></details></select> one', 'a1 Footnotes <details><select></details></select> one ↩'],
                 ['<div title="one\ntwo\n\nthree', '<div title="one two three'], ['<div>\none <!-- two\n</div>\n\nthree', 'one <!-- two three'], ['a <select>b</select> c', 'a c'],
+                ['<col>\n\n# one\n\ntwo', 'one two'], ['<div x=a\u00a0y="><select>">\n\none', '<select>"> one'], ['<tr><td>one\n\ntwo', 'one two'],
+                ['a[^1] b[^2]\n\n[^1]: <textarea><select></textarea> one\n[^2]: two', 'a1 b2 Footnotes <textarea><select></textarea> one ↩ two ↩'],
                 ['<a title="<select>">one</a>\n\ntwo', 'one two'], ['<div title=\'>\' a=b"c>one</div>\n\ntwo', 'one two'],
                 ['<details><summary>one</summary>\n\n- two</details>\n\nthree', 'one three'], ['<details><summary>one</summary>\n\ntwo\n\n</details>\n\nthree <details> four', 'one three <details> four']];
             for (const [text, wanted] of cases) {
@@ -918,7 +920,8 @@ final class PreviewPageTests: XCTestCase {
             const cases = [['```js\nlet a = 1;\n\n  b("2")\n```', 'let a = 1;\n\n  b("2")\n'], ['    a\n\n    b', 'a\n\nb\n'], ['```katex\nx^2\n```', 'x^2\n'],
                 ['<pre><code>ls<details><summary></summary>; rm</details></code></pre>', 'ls'], ['<pre><code>ls<ruby><rp>; rm</rp></ruby></code></pre>', 'ls'],
                 ['<pre><code>ls<span class="katex"><annotation>rm</annotation></span></code></pre>', 'lsrm'],
-                ['<pre><code>ls</code><details><summary></summary><code>KaTeX:rm</code></details></pre>', 'ls'], ['<pre><code>ls <code>KaTeX:x</code></code></pre>', 'ls x']];
+                ['<pre><code>ls</code><details><summary></summary><code>KaTeX:rm</code></details></pre>', 'ls'], ['<pre><code>ls <code>KaTeX:x</code></code></pre>', 'ls x'],
+                ['```KaTeX\nls\\% % rm\n```', 'ls\\%'], ['<pre><span class="math-inline">ls % ; rm</span></pre>', 'ls'], ['```KaTeX\n\\def\\x{rm}ls\n```', 'ls']];
             for (const [text, wanted] of cases) {
                 copied = null;
                 markdownPage.render(text);
