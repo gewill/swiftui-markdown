@@ -471,7 +471,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ---
 
-katex@0.16.28
+katex@0.19.4
 
 The MIT License (MIT)
 

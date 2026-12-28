@@ -944,6 +944,37 @@ final class PreviewPageTests: XCTestCase {
         XCTAssertEqual(result, "....E . .... ....E ... ....E")
     }
 
+    func testMacroArgumentsKeepTheirBudget() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, ##"""
+        (() => {
+            const formulas = [
+                ['\\def\\a#1{#1#1}\\a{x}', 'xx'],
+                ['\\def\\a#1#2{#2+#1}\\a{a}{b}', 'b+a'],
+                ['\\def\\a#1,#2;{#1+#2}\\a x,y;', 'x+y'],
+                ['\\def\\a#1{#1#1}\\let\\b\\a\\b{x}', 'xx'],
+                ['\\def\\a#1{#1#1}{\\def\\a#1{#1}\\a{x}}\\a{y}', 'xyy'],
+                ['\\def\\a#1{#1\\#}\\a{x}', 'x#']
+            ];
+            for (const [formula, expected] of formulas) {
+                markdownPage.render('`KaTeX:' + formula + '`');
+                const shown = root.querySelector('.katex-html')?.textContent.replace(/\s|\u200b/g, '');
+                if (root.querySelector('.katex-error') || shown !== expected) return JSON.stringify([formula, expected, shown]);
+            }
+            for (const formula of [
+                '\\def\\a#1{#1#1#1#1#1#1}\\a{' + 'x'.repeat(4000) + '}',
+                '\\def\\a#1{\\a{#1#1}}\\a{x}',
+                '\\def\\a#1{' + 'x'.repeat(5000) + '#1}\\let\\b\\a' + '\\b{x}'.repeat(6)
+            ]) {
+                markdownPage.render('```KaTeX\n' + formula + '\n```\n\nafter');
+                if (!root.querySelector('.katex-error') || !root.textContent.includes('after')) return 'budget was not enforced';
+            }
+            return 'kept';
+        })()
+        """##)
+        XCTAssertEqual(result, "kept")
+    }
+
     /// The parser takes any code that starts with "katex" for a formula, and any
     /// link with ".mov" somewhere in it for a film.
     func testCodeAndLinksStayWhatTheyAre() async throws {

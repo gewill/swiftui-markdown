@@ -257,21 +257,30 @@ const markdownPage = (() => {
         return new Proxy({}, {
             get(macros, name) {
                 const macro = macros[name];
-                if (Array.isArray(macro?.tokens)) count(macro.tokens);
-                return macro;
+                if (!Array.isArray(macro?.tokens)) return macro;
+                if (!(macro.numArgs > 0)) {
+                    count(macro.tokens);
+                    return macro;
+                }
+                // KaTeX 0.19 pastes arguments into a new array. Count each
+                // referenced argument before it allocates those copies.
+                return context => {
+                    count(macro.tokens);
+                    const consume = context.consumeArgs;
+                    context.consumeArgs = function (numArgs, delimiters) {
+                        this.consumeArgs = consume;
+                        const args = consume.call(this, numArgs, delimiters);
+                        for (let index = macro.tokens.length - 1; index >= 0; index -= 1) {
+                            if (macro.tokens[index].text !== '#') continue;
+                            const name = macro.tokens[--index]?.text;
+                            if (/^[1-9]$/.test(name) && args[Number(name) - 1]) count(args[Number(name) - 1]);
+                        }
+                        return args;
+                    };
+                    return macro;
+                };
             },
             set(macros, name, macro) {
-                // The parser fills the arguments in on a copy of the tokens.
-                if (macro?.numArgs > 0 && Array.isArray(macro.tokens)) {
-                    macro.tokens.slice = function () {
-                        const copy = Array.from(this);
-                        copy.splice = function (start, removed, ...added) {
-                            count(added);
-                            return Array.prototype.splice.call(this, start, removed, ...added);
-                        };
-                        return copy;
-                    };
-                }
                 macros[name] = macro;
                 return true;
             }

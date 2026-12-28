@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { preserveTextTokens } from './text-compat.js';
+import { formulaStylesheet } from './katex-assets.js';
 import { notices } from './notices.js';
 import { rollup } from 'rollup';
 import { nodeResolve } from '@rollup/plugin-node-resolve';
@@ -34,7 +35,8 @@ try {
   }
   const files = {
     'markdown.min.js': output[0].code,
-    'markdown.NOTICES.txt': await notices(output[0].modules)
+    'markdown.NOTICES.txt': await notices(output[0].modules),
+    'katex.css': await formulaStylesheet()
   };
   for (const [name, content] of Object.entries(files)) {
     const target = new URL(name, resources);

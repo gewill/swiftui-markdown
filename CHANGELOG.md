@@ -15,6 +15,8 @@ adds on top of that baseline.
 
 ### Security
 
+- Updated KaTeX to 0.19.4 to address [GHSA-238p-pmpm-9mq7](https://github.com/advisories/GHSA-238p-pmpm-9mq7).
+  The preview ships matching styles and still limits macro expansion.
 - A document can no longer run scripts. Its text was pasted into a script with
   hand-written escaping, which `` \` `` broke out of, and raw HTML went onto the
   page unfiltered, so `<img onerror>` ran too. Text is now passed as a JSON

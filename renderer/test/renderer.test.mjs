@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
 import test from 'node:test';
+import { katexDist } from '../katex-assets.js';
 import { JSDOM, VirtualConsole } from 'jsdom';
 
 // Run the same browser bundle that ships in the Swift package. Supplying the
@@ -64,9 +65,9 @@ const fixtures = [
   ['A [reference][id].\n\n[id]: https://example.com "Title"', 'reference link'],
 ];
 
-// Captured from markdown.min.js at fb2fc1e before renderer ownership moved here.
-// SHA-256 281282a4ef2ad309ba689dc31a74b4e618b8c331c868997f19c2811f3cf9820d
-// Update deliberately when an upstream dependency changes visible output.
+// Non-formula snapshots remain from fb2fc1e. The three formula snapshots
+// were reviewed with KaTeX 0.19.4 and its matching stylesheet. A baseline
+// bundle must use that same KaTeX version for exact HTML comparisons.
 const fixtureDigests = {
   "empty text": {
     "html": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -101,16 +102,16 @@ const fixtureDigests = {
     "ast": "585eb9f5cf18c6e9c99d793cb3b0840128fbf0d5e28b1ec6b020e952c2569529"
   },
   "inline formula": {
-    "html": "022bd33e72928ab7dc188f835229ade5efe06903514e7df84a6b35fd1648c1c2",
-    "ast": "7c3d40eefe5bcc4200c2b9d1648ca54d4f24fb660846e46f806f0208c4569351"
+    "html": "7a2da3cb5744c0475ffaad7733afca7f8848078f94740d73680cc1ee5fda1e3c",
+    "ast": "4bc6bf613fe925efff9c1e6867efe395dcfbbd3a1de58946a82147a64ad459e5"
   },
   "block formula": {
-    "html": "60af63d805157bc03b9d3692c74a3959a780dbcddd6ff7a8e3063515a7f44fab",
-    "ast": "01cb2aa6fe7ce7e01e085a560cb39a9bf460eb390fbc1b6aa0682791206b9922"
+    "html": "2d8746e5437cbd93bb152c7229aa6c41d7fd5cb3a07de140f54a9d606737eaa4",
+    "ast": "ab0b8ccda4228d52a9f51271a2ac8a18a2ee783f8734667eb9f818fa85121f39"
   },
   "invalid formula": {
-    "html": "02ebfe74a1396d94139166f73a06cdcfec33036433c5f622ffccb3179dbe8e20",
-    "ast": "bfa0eb2c77e660a7a5180996aa11694ae042c2b322bfe50fd8bb3f0e5420bbb0"
+    "html": "35cd93317f9a39096a15c2bfceb65a9b726af0b0bf1f8d47cad2e35b12b187e7",
+    "ast": "f75bc9d88aa65d157abc1e8b9be38717fe4136e448b33b9b72b87d6312032470"
   },
   "raw HTML": {
     "html": "2afaccfbea612e890a247f5afea0ee22183db6f0d3d9ae5c5d78f25c62711362",
@@ -314,6 +315,21 @@ test('showLineNumbers and additional plugins remain configurable', () => {
     filterPlugins(stage, plugins) { return stage === 'rehype' ? plugins.slice(1) : plugins; },
   }));
   assert.doesNotMatch(plain, /class="token /);
+});
+
+test('the bundled formula stylesheet and WOFF2 fonts match the installed KaTeX', () => {
+  const dist = katexDist;
+  const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)));
+  const installed = JSON.parse(readFileSync(new URL('../package.json', dist)));
+  assert.equal(installed.version, manifest.overrides.katex);
+  const css = readFileSync(new URL('katex.css', resources), 'utf8');
+  assert.match(css, /\.katex-base\b/);
+  assert.match(css, /\.katex-strut\b/);
+  const fonts = readdirSync(new URL('fonts/', resources)).filter(name => name.endsWith('.woff2'));
+  assert.equal(fonts.length, 20);
+  const urls = Array.from(css.matchAll(/url\(([^)]+)\)/g), match => match[1]);
+  assert.deepEqual(urls.sort(), fonts.map(name => 'fonts/' + name).sort());
+  for (const name of fonts) assert.deepEqual(readFileSync(new URL(`fonts/${name}`, resources)), readFileSync(new URL(`fonts/${name}`, dist)), name);
 });
 
 test('the README lists each direct renderer dependency at its pinned version', () => {

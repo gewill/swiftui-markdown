@@ -308,7 +308,8 @@ swift test --filter PreviewPageTests
 ```
 
 Update this table when a direct dependency changes. Include the manifest,
-lockfile, [bundle](Sources/Markdown/Resources/web.bundle/markdown.min.js) and
+lockfile, [bundle](Sources/Markdown/Resources/web.bundle/markdown.min.js),
+[formula styles](Sources/Markdown/Resources/web.bundle/katex.css) and
 [notices](Sources/Markdown/Resources/web.bundle/markdown.NOTICES.txt) in the
 same change. [CI](.github/workflows/test.yml) checks the generated files and
 rendering snapshots. See the [maintainer guide](renderer/README.md) for
