@@ -267,19 +267,9 @@ const markdownPage = (() => {
         element.textContent = css;
     }
 
-    // Ways to put something into a formula that nobody can see.
-    const hiding = /\\(?:[hv]?phantom|[gex]?def|let|(?:re)?newcommand|providecommand|(?:text)?color)(?![a-z])/i;
-
-    /// What is seen is what is copied. A block that is a formula and nothing else
-    /// is copied as it was written, but for its comments.
+    /// What is seen is what is copied. The source of a formula can hold more: its
+    /// comments, for one.
     function textOf(block) {
-        const formula = block.querySelector('.katex');
-        const isWhole = formula && Array.from(block.childNodes).every(node =>
-            node.textContent.trim() === '' || (node.contains(formula) && node.textContent === formula.textContent));
-        if (isWhole && formula.getClientRects().length > 0) {
-            const source = formula.querySelector('annotation').textContent;
-            if (!hiding.test(source)) return source.replace(/\\[^]|%.*/g, part => part[0] === '%' ? '' : part);
-        }
         // Without the MathML, which repeats every formula out of sight.
         block.classList.add('markdown-copying');
         const text = block.innerText;
