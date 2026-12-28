@@ -50,14 +50,23 @@ const markdownScrollSync = (() => {
         if (!start?.line || !end?.line) return;
         const written = source.slice(start.offset, end.offset);
         if (!/&(?:#|NewLine;)/i.test(written)) return;
-        // A carriage return and a line feed are one break, also when written out.
-        const all = written.match(/\r\n|\r|\n|&#(?:0*13|x0*d);&(?:#0*10|#x0*a|NewLine);|&(?:#0*1[03]|#x0*[ad]|NewLine);/gi) || [];
-        if (all.length !== breaks(text.value)) return;
-        text.value = text.value.replace(/\r\n|\r|\n/g, end => all.shift()[0] === '&' ? ' ' : end);
+        const added = breaks(text.value) - breaks(written);
+        if (added <= 0) return;
+        // A carriage return and a line feed are one break, however they are
+        // written. In Markdown what follows a backslash is only text, in HTML not.
+        const breaksIn = source => source.match(/(?:\r|&#(?:0*13|x0*d);)(?:\n|&(?:#0*10|#x0*a|NewLine);)|\r|\n|&(?:#0*1[03]|#x0*[ad]|NewLine);/gi) || [];
+        const all = [breaksIn(written.replace(/\\[^\r\n]/g, '')), breaksIn(written)]
+            .find(ends => ends.length === added + breaks(written));
+        let index = 0;
+        text.value = text.value.replace(/\r\n|\r|\n/g, end => {
+            const isWritten = all ? !/[\r\n]/.test(all[index]) : index < added;
+            index += 1;
+            return isWritten ? ' ' : end;
+        });
     }
 
     /// The first line of each text right inside a parsed node.
-    function linesOfTexts({ children, tagName }, firstLine, source, isInPre) {
+    function linesOfTexts({ children, tagName }, firstLine, source, keepsBreaks) {
         const texts = [];
         let run = '';
         // Where the text has got to. The parser loses the position of a text that
@@ -77,7 +86,7 @@ const markdownScrollSync = (() => {
                 texts.push(unknown);
                 run = '';
             }
-            if (tagName !== 'pre' && !isInPre) keepWrittenBreaks(child, source);
+            if (!keepsBreaks) keepWrittenBreaks(child, source);
             let { value } = child;
             // The first line break in a <pre> is not part of it.
             if (tagName === 'pre' && index === 0) value = value.replace(/^(?:\r\n|\r|\n)/, '');
@@ -106,8 +115,9 @@ const markdownScrollSync = (() => {
         .map(({ position }) => position?.start?.line ? position.start.line - 1 : unknown);
 
     const inCode = new WeakSet();
-    // Line breaks count in there, whoever wrote them and how.
-    const inPre = new WeakSet();
+    // Line breaks count in there, however they are written: in a <pre> they are
+    // seen, and in a formula they end a comment.
+    const keeping = new WeakSet();
 
     /// Writes the lines of a parsed node into the HTML it turns into, and those
     /// of the text right inside it.
@@ -123,7 +133,10 @@ const markdownScrollSync = (() => {
             return;
         }
         if (type !== 'element') return;
-        if (tagName === 'pre' || inPre.has(node)) children.forEach(child => inPre.add(child));
+        const isMath = ([name, value]) => /^class/i.test(name) && /math/i.test(value);
+        if (/^(?:pre|(?:kept-)?code)$/.test(tagName) || keeping.has(node) || Object.entries(node.properties).some(isMath)) {
+            [node, ...children].forEach(node => keeping.add(node));
+        }
         if (inCode.has(node)) {
             children.forEach(child => inCode.add(child));
             return;
@@ -135,7 +148,7 @@ const markdownScrollSync = (() => {
         const codeStart = mark === '<' ? -1 : /[`~]/.test(mark) ? 1 : 0;
         if (codeStart >= 0) children.forEach(child => inCode.add(child));
         const start = position.start.line - 1;
-        node.properties[property] = `${[start, position.end?.line || start + 1, codeStart, ...linesOfTexts(node, start, source, inPre.has(node))]}|${linesOfFormulas(node)}`;
+        node.properties[property] = `${[start, position.end?.line || start + 1, codeStart, ...linesOfTexts(node, start, source, keeping.has(node))]}|${linesOfFormulas(node)}`;
     }
 
     /// Takes the lines back out of the HTML, so that nodes still compare equal
@@ -199,6 +212,12 @@ const markdownScrollSync = (() => {
                     // Right next to raw HTML text can stand on its own. It may begin
                     // on the line of what comes before it, and count from the next.
                     const previous = blocks.length ? blocks[blocks.length - 1].start : -1;
+                    // What is on that line belongs to the one before.
+                    const lineEnd = node.data.search(/[\r\n]/);
+                    const ownLine = lineEnd < 0 ? node.data : node.data.slice(0, lineEnd);
+                    if (first + linesOf.get(node) <= previous && ownLine.trim() !== '') {
+                        blocks[blocks.length - 1].tail = { node, end: ownLine.length };
+                    }
                     const end = first + linesOf.get(node) + breaks(node.data.trimEnd()) + 1;
                     let start = first + linesOf.get(node);
                     let offset = 0;
@@ -207,14 +226,13 @@ const markdownScrollSync = (() => {
                         start += breaks(space);
                         offset = index + space.length;
                     }
-                    // All that is on that line belongs to the one before.
-                    if (blocks.length && node.data.slice(0, offset || node.length).trim() !== '') blocks[blocks.length - 1].tail = { node, end: offset || node.length };
                     if (start > previous && start < end) blocks.push({ element: node, offset, start, end, first, isCode: false });
                 }
                 if (node.nodeType !== Node.ELEMENT_NODE) continue;
                 // Notes are gathered at the end, away from where they are written.
                 // Following them would send the page there and back.
                 if (node.matches('.footnotes')) continue;
+                const before = blocks.length;
                 for (const element of [node, ...node.querySelectorAll(selector)]) {
                     const lines = linesOf.get(element);
                     if (!lines || (mayHide && element.getClientRects().length === 0)) continue;
@@ -223,6 +241,9 @@ const markdownScrollSync = (() => {
                     if (blocks.length && start <= blocks[blocks.length - 1].start) continue;
                     blocks.push({ element, start, end: first + lines.end, first, isCode: lines.codeStart >= 0 });
                 }
+                // So does a link or a formula after a tag.
+                if (before > 0 && blocks.length === before && node.textContent.trim() !== '' && !node.matches(selector) &&
+                    first + linesOf.get(node)?.start <= blocks[before - 1].start) blocks[before - 1].tail = { node };
             }
             first += breaks(source);
         }
@@ -261,10 +282,14 @@ const markdownScrollSync = (() => {
     function bottomOf({ element, tail }) {
         const { bottom } = boxOf(element);
         if (!tail) return bottom + window.scrollY;
-        const range = document.createRange();
-        range.setStart(tail.node, 0);
-        range.setEnd(tail.node, tail.end);
-        return Math.max(bottom, range.getBoundingClientRect().bottom) + window.scrollY;
+        let box = boxOf(tail.node);
+        if (tail.end !== undefined) {
+            const range = document.createRange();
+            range.setStart(tail.node, 0);
+            range.setEnd(tail.node, tail.end);
+            box = range.getBoundingClientRect();
+        }
+        return Math.max(bottom, box.bottom) + window.scrollY;
     }
 
     /// The same on the page, wherever it is scrolled to.

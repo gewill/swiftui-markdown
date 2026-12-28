@@ -546,14 +546,29 @@ final class PreviewPageTests: XCTestCase {
                 markdownPage.render(text);
                 if (root.textContent.trim() !== wanted) return JSON.stringify([text, root.textContent]);
             }
-            markdownPage.render('aa&#13;&#10;bb&#13;&#10;<i>cc</i>');
-            const box = root.querySelector('i').getBoundingClientRect();
-            const line = markdownScrollSync.lineAt(root.querySelector('i'), box.left + 3, box.top + box.height / 2);
-            if (line !== 0) return 'references ' + line;
+            // In a formula a line break ends a comment.
+            for (const text of ['<span class="math-inline">x%note&#13;&#10;+y</span>', '<span class="math-inline">x%note&#10;+y</span>', '<code>KaTeX:x%note&#10;+y</code>']) {
+                markdownPage.render(text);
+                if (root.querySelector('.katex-html')?.textContent !== 'x+y') return text + root.innerHTML;
+            }
+            for (const [text, line] of [['aa&#13;&#10;bb&#13;&#10;cc', 0], ['aa&#13;&#10;bb&#13;&#10;cc\\&#10;', 0], ['aa&#10;bb\\&#10;x\ncc', 1], ['a&#13;\ncc', 1], ['a&#10b\ncc', 1], ['<i>a\\&#10;b\ncc</i>', 1]]) {
+                markdownPage.render(text);
+                const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+                while (!walker.nextNode().data.includes('cc')) continue;
+                const range = document.createRange();
+                range.setStart(walker.currentNode, walker.currentNode.data.indexOf('cc'));
+                range.setEnd(walker.currentNode, walker.currentNode.data.indexOf('cc') + 2);
+                const box = range.getBoundingClientRect();
+                const found = markdownScrollSync.lineAt(walker.currentNode.parentNode, box.left + 3, box.top + box.height / 2);
+                if (found !== line) return JSON.stringify([text, found]);
+            }
             // The text goes on behind the tag, on the same line.
-            markdownPage.render('<div>a</div>' + 'word '.repeat(6000) + '\n\nlast');
-            const height = document.documentElement.scrollHeight, half = markdownScrollSync.offsetForLine(0.5);
-            if (Math.abs(half - height / 2) > 100) return `half ${half} of ${height}`;
+            const long = 'word '.repeat(6000);
+            for (const text of ['<div>a</div>' + long, '<div>a</div> ' + long + '<br>', '<div>a</div> <b>' + long + '</b>', '<div>a</div> x **' + long + '** y']) {
+                markdownPage.render(text + '\n\nlast');
+                const height = document.documentElement.scrollHeight, half = markdownScrollSync.offsetForLine(0.5);
+                if (Math.abs(half - height / 2) > 100) return `half ${half} of ${height} ${text.slice(0, 20)}`;
+            }
             // As tall as before, but not where it was.
             markdownPage.render('w  \n'.repeat(200) + 'w');
             markdownPage.setStyle({ paddingTop: '16px', paddingBottom: '496px' }, {});

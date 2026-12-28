@@ -317,9 +317,9 @@ const markdownPage = (() => {
         if (mayHoldTags) remarkPlugins.push([showUnclosedTags, { showsAll }]);
         // The parser counts from behind a byte order mark.
         const text = source.replace(/^\uFEFF/, '');
-        const rewrite = node => {
+        const rewrite = (node, ...place) => {
             markdownScrollSync.annotate(node, text);
-            options.rewrite(node);
+            options.rewrite(node, ...place);
         };
         const html = markdown.default(source, { ...options, rewrite, remarkPlugins });
         const content = sanitizeMarkdown(html, {
