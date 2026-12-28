@@ -13,6 +13,20 @@ adds on top of that baseline.
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-29
+
+### Migrating from 2.x
+
+- Set the Swift package requirement to `from: "3.0.0"`. Existing SwiftUI
+  calls to `Markdown(content:)` still work.
+- **Breaking.** Web images now require `.markdownAllowsRemoteImages()`.
+  Review any content that relies on raw HTML, scripts or unrestricted styles.
+  Handle user-initiated links through SwiftUI’s `openURL` environment action.
+- **Breaking.** The public `MarkdownWebView.webView(_:didFinish:)` callback
+  was removed. Remove direct calls to it. The preview manages readiness
+  internally and no longer disables the context menu.
+- Put literal paired `$$` in code spans to keep them out of math rendering.
+
 ### Security
 
 - Updated KaTeX to 0.19.4 to address [GHSA-238p-pmpm-9mq7](https://github.com/advisories/GHSA-238p-pmpm-9mq7).
@@ -62,8 +76,8 @@ adds on top of that baseline.
   about 135 ms. Now only the first one can, and the rest take a single frame.
 - An edit renders and replaces only the part of the document around it. Changing
   one word in 100,000 characters went from about 260 ms to 17 ms. Documents with
-  raw HTML, footnotes, link definitions or nested fences are still rendered
-  whole.
+  raw HTML, footnotes, link definitions, nested fences or potential display
+  formula delimiters are rendered as a whole.
 - Updates that arrive while a render is running are merged into one that follows
   it, so a long document no longer lags behind the typing.
 - The reading position is found by binary search instead of measuring every
@@ -74,7 +88,7 @@ adds on top of that baseline.
   fill up short rows, formulas of more than 20,000 characters are shown as code,
   and macros that expand to more than that are an error.
 - KaTeX fonts ship as woff2 only, which every supported system reads. The
-  package's resources went from 2.4 MB to 1.6 MB.
+  preview keeps only the current style’s font registrations on each page.
 
 ### Fixed
 
@@ -103,7 +117,7 @@ adds on top of that baseline.
 
 - Build the offline renderer here from pinned unified, remark and rehype
   plugins. This replaces the prebuilt `@wcj/markdown-to-html` 3.0.6 script
-  without changing the Swift API or adding a Node.js requirement for apps.
+  without adding a Node.js requirement for apps.
   Renovate tracks updates and CI checks the bundle and rendering snapshots.
 
 ## [2.0.1] - 2026-09-17
@@ -273,7 +287,8 @@ its own major versions.
 - `/build/` is anchored in `.gitignore`; the unanchored pattern ignored any file
   or directory with that name at any depth ([#9]).
 
-[Unreleased]: https://github.com/gewill/swiftui-markdown/compare/v2.0.1...main
+[Unreleased]: https://github.com/gewill/swiftui-markdown/compare/v3.0.0...main
+[3.0.0]: https://github.com/gewill/swiftui-markdown/compare/v2.0.1...v3.0.0
 [2.0.1]: https://github.com/gewill/swiftui-markdown/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/gewill/swiftui-markdown/compare/ccf278a...v2.0.0
 [upstream sync]: https://github.com/gewill/swiftui-markdown/commit/ccf278a

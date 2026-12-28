@@ -31,10 +31,24 @@ You can add this package to an Xcode project as a package dependency.
 Or add the following to `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/gewill/swiftui-markdown", from: "2.0.0")
+.package(url: "https://github.com/gewill/swiftui-markdown", from: "3.0.0")
 ```
 
 Or [add the package in Xcode](https://developer.apple.com/documentation/xcode/adding_package_dependencies_to_your_app).
+
+### Migrating from 2.x
+
+Change the package requirement to `from: "3.0.0"`. A 2.x requirement
+excludes this release. The SwiftUI `Markdown(content:)` call stays the same.
+
+- [Remote images](#remote-images) now appear as links by default. Use
+  `.markdownAllowsRemoteImages()` only when the host permits network access.
+- Raw HTML is filtered and document scripts do not run. Handle links with
+  SwiftUI’s `openURL` environment action.
+- Remove direct calls to `MarkdownWebView.webView(_:didFinish:)`. The
+  preview now manages page readiness and allows text selection and copying.
+- Paired `$$` can produce [formulas](#formulas). Use a code span to show
+  literal delimiters.
 
 ## Usage
 
