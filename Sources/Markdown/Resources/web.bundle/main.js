@@ -307,8 +307,16 @@ const markdownPage = (() => {
         const mayHoldTags = /<[a-z/!?]/i.test(source);
         const remarkPlugins = [limitHighlights, limitTables];
         if (mayHoldTags) remarkPlugins.push([showUnclosedTags, { showsAll }]);
-        const html = markdown.default(source, { ...options, remarkPlugins });
-        const content = sanitizeMarkdown(html, { allowsRemoteImages });
+        // The parser counts from behind a byte order mark.
+        const text = source.replace(/^\uFEFF/, '');
+        const rewrite = (node, ...place) => {
+            markdownScrollSync.annotate(node, text);
+            options.rewrite(node, ...place);
+        };
+        const html = markdown.default(source, { ...options, rewrite, remarkPlugins });
+        const content = sanitizeMarkdown(html, {
+            allowsRemoteImages, inspect: markdownScrollSync.collect, didReplace: markdownScrollSync.inherit
+        });
         if (mayHoldTags) {
             // Tags that cross each other can still swallow the rest. The parser
             // has the last word: if the mark is not where it was put, neither is
@@ -344,6 +352,7 @@ const markdownPage = (() => {
         plain.textContent = source;
         root.append(plain);
         isPlain = true;
+        markdownScrollSync.didRender([{ source, nodes: [] }]);
     }
 
     function clearContent() {
@@ -393,6 +402,7 @@ const markdownPage = (() => {
             next = node;
         }
         pieces = [...pieces.slice(0, head), ...added, ...kept];
+        markdownScrollSync.didRender(pieces);
     }
 
     /// Keeps the nodes at either end that render the same as before, so a loaded
@@ -402,6 +412,7 @@ const markdownPage = (() => {
         const slots = added.flatMap(piece => piece.nodes.map((_, index) => ({ piece, index })));
         const reuse = (node, { piece, index }) => {
             if (!node.isEqualNode(piece.nodes[index])) return false;
+            markdownScrollSync.transfer(piece.nodes[index], node);
             piece.nodes[index] = node;
             return true;
         };
@@ -419,6 +430,7 @@ const markdownPage = (() => {
         if (location.hash) history.replaceState(null, '', location.pathname);
         getSelection().removeAllRanges();
         scrollTo(0, 0);
+        markdownScrollSync.reset();
         clearTimeout(copiedTimer);
         // The parser keeps the last &name; it has looked up.
         markdown.default('&amp;');
@@ -441,6 +453,7 @@ const markdownPage = (() => {
                 if (value === null) document.documentElement.style.removeProperty(name);
                 else document.documentElement.style.setProperty(name, value);
             }
+            markdownScrollSync.layoutChanged();
         });
     }
 

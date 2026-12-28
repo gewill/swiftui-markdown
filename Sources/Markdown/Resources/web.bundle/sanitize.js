@@ -94,20 +94,28 @@ const sanitizeMarkdown = (() => {
     }
 
     /// Parses into an inert template: nothing loads or runs before the fragment
-    /// is inserted, and by then it only holds what is allowed.
-    return (html, { allowsRemoteImages = false } = {}) => {
+    /// is inserted, and by then it only holds what is allowed. `inspect` sees it
+    /// before anything has been taken apart, `didReplace` what stands in for
+    /// something that is not shown.
+    return (html, { allowsRemoteImages = false, inspect, didReplace } = {}) => {
         const template = document.createElement('template');
         template.innerHTML = html;
         unwrapForms(template.content);
+        inspect?.(template.content);
         for (const element of template.content.querySelectorAll(droppedTags.replace(/ /g, ','))) element.remove();
 
+        const block = element => {
+            const placeholder = blockedMedia(element);
+            element.replaceWith(placeholder);
+            didReplace?.(element, placeholder);
+        };
         for (const element of template.content.querySelectorAll('*')) {
             const tag = element.localName.toLowerCase();
             if (tag === 'math' && !element.closest('.katex')) {
                 // Can grow or move what it holds in ways a style no longer can.
                 element.replaceWith(element.textContent);
             } else if (tag === 'video' || tag === 'audio') {
-                element.replaceWith(blockedMedia(element));
+                block(element);
             } else if (!allowedTags.has(tag)) {
                 element.replaceWith(...element.childNodes);
             } else if (tag === 'input' && element.type !== 'checkbox') {
@@ -119,7 +127,7 @@ const sanitizeMarkdown = (() => {
                 if (isAllowed) {
                     sanitizeAttributes(element);
                 } else {
-                    element.replaceWith(blockedMedia(element));
+                    block(element);
                 }
             } else {
                 sanitizeAttributes(element);

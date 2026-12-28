@@ -125,6 +125,8 @@
 
     /// `isScrolled` if the reader may have moved on since the anchor was taken.
     function returnToAnchor(isScrolled) {
+        // An editor next to the preview decides, if there is one.
+        if (markdownScrollSync.follow()) return;
         if (!anchor || !anchor.node.isConnected) return;
         const box = boxOf(anchor);
         let distance = box.top + anchor.fraction * box.height - anchor.viewportFraction * window.innerHeight;
@@ -138,6 +140,7 @@
         }
         // Scrolling to the same place would still stop a page that is coasting.
         if (Math.abs(distance) >= 0.5) window.scrollTo(window.scrollX, window.scrollY + distance);
+        markdownScrollSync.expectScroll();
     }
 
     function resize() {

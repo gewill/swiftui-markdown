@@ -29,6 +29,8 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
     private struct Constants {
         static let mdPreviewDidReady = "mdPreviewDidReady"
         static let mdPreviewDidChanged = "mdPreviewDidChanged"
+        static let mdPreviewDidScroll = "mdPreviewDidScroll"
+        static let mdPreviewDidOpenSource = "mdPreviewDidOpenSource"
     }
     /// Nil once the view has been dismantled and the page handed back.
     private(set) var page: PreviewPage?
@@ -191,6 +193,7 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
             executeSetContent(content)
             pendingContent = nil
         }
+        reportScrolling()
     }
 
     /// The preview never leaves its own page. Links open outside it, and only
@@ -253,8 +256,68 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
         page.load()
     }
 
+    // MARK: Scrolling
+
+    private weak var scrollProxy: MarkdownScrollProxy?
+    private var hasScrollProxy = false
+    private var requestedLine: Double?
+    private var isScrolling = false
+    /// Counts the proxies this view has had, to tell what was meant for an
+    /// earlier one.
+    private var scrollConnection = 0
+
+    func setScrollProxy(_ proxy: MarkdownScrollProxy?) {
+        // One that is gone reads as nil, and still has to be let go.
+        guard proxy !== scrollProxy || (proxy == nil && hasScrollProxy) else {
+            return
+        }
+        scrollProxy?.detach(self)
+        scrollProxy = proxy
+        hasScrollProxy = proxy != nil
+        proxy?.attach(self)
+        // What the last one asked for no longer counts, nor does the answer to it.
+        requestedLine = nil
+        isScrolling = false
+        scrollConnection += 1
+        if pageLoaded {
+            reportScrolling()
+        }
+    }
+
+    private func reportScrolling() {
+        callPage("markdownScrollSync.connect", scrollProxy == nil ? "0" : "\(scrollConnection)")
+        if let line = requestedLine {
+            scroll(toLine: line)
+        }
+    }
+
+    /// Only one request is on its way at a time, followed by the latest.
+    func scroll(toLine line: Double) {
+        guard line.isFinite else {
+            return
+        }
+        requestedLine = line
+        guard pageLoaded, !isScrolling else {
+            return
+        }
+        isScrolling = true
+        let connection = scrollConnection
+        callPage("markdownScrollSync.scrollToLine", "\(line)") { [weak self] _ in
+            guard let self = self, connection == self.scrollConnection else {
+                return
+            }
+            self.isScrolling = false
+            if let latest = self.requestedLine, latest != line {
+                self.scroll(toLine: latest)
+            }
+        }
+    }
+
     private func requeueEverything() {
         resetRendering()
+        // The page that would have answered is gone.
+        isScrolling = false
+        scrollConnection += 1
         pendingTheme = currentTheme
         pendingStyle = currentStyle
         pendingContent = currentContent
@@ -267,6 +330,8 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
         }
         self.page = nil
         pageLoaded = false
+        setScrollProxy(nil)
+        requestedLine = nil
         resetRendering()
         currentContent = ""
         lastRendered = ""
@@ -539,6 +604,22 @@ extension MarkdownWebView: WKScriptMessageHandler {
                 requeueEverything()
             }
             flushPendingUpdates()
+            return
+        }
+
+        if message.name == Constants.mdPreviewDidScroll || message.name == Constants.mdPreviewDidOpenSource {
+            // It may have been sent just before another proxy took over.
+            guard let body = message.body as? [Double], body.count == 2, body[1] == Double(scrollConnection),
+                  scrollProxy?.view === self else {
+                return
+            }
+            if message.name == Constants.mdPreviewDidOpenSource {
+                scrollProxy?.onOpenSource?(body[0])
+            } else if !isScrolling {
+                // While a request is on its way this is from before it.
+                requestedLine = nil
+                scrollProxy?.onScroll?(body[0])
+            }
             return
         }
 

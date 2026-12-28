@@ -285,6 +285,620 @@ final class PreviewPageTests: XCTestCase {
         XCTAssertEqual(applied, "10px,10px,,dark", "what a style leaves out is cleared")
     }
 
+    // MARK: - Scrolling with an editor
+
+    /// Every labelled block has to be found at the line it is written on, however
+    /// the pieces above it have been cut, moved and kept.
+    func testLinesStayRightThroughEdits() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            let seed = 5;
+            const random = n => {
+                seed = (seed + 0x6D2B79F5) | 0;
+                let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+                t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+                return ((t ^ (t >>> 14)) >>> 0) % n;
+            };
+            let label = 0;
+            const block = () => { const id = 'id' + (label += 1) + '.'; return [
+                `# ${id}`, `${id} text\nmore`, `- ${id}\n- b`, `1. x\n   - ${id}`, `> ${id}`, '```\ncode\n\ncode\n```\n\n' + id,
+                '```KaTeX\na\n\nb\n```\n\n' + id, `|a|\n|-|\n|${id}|`, `<b>raw</b>\n\n${id}`, `${id} note[^n]\n\n[^n]: n`, `---\n\n${id}`
+            ][random(random(8) ? 8 : 11)]; };
+            let parts = Array.from({ length: 30 }, block);
+            for (let edit = 0; edit < 300; edit++) {
+                const text = parts.join('\n\n');
+                markdownPage.render(text, 1 + random(200));
+                const height = document.documentElement.scrollHeight;
+                for (const element of root.querySelectorAll('h1,p,li,tr')) {
+                    if (element.closest('.footnotes') || element.querySelector('p,li')) continue;
+                    const id = /id\d+\./.exec(element.textContent)?.[0];
+                    if (!id) continue;
+                    const line = text.slice(0, text.indexOf(id)).split('\n').length - 1;
+                    const top = element.getBoundingClientRect().top + scrollY;
+                    const found = markdownScrollSync.offsetForLine(line);
+                    // The first line starts at the top of the page, above the padding.
+                    if (line === 0 ? found > top : Math.abs(found - top) > 12) return JSON.stringify({ edit, id, line, top, found, html: element.outerHTML });
+                }
+                for (let k = 0; k < 5; k++) {
+                    const offset = random(height), line = markdownScrollSync.lineForOffset(offset), back = markdownScrollSync.offsetForLine(line);
+                    // All that is below the last line, such as the notes, is the end.
+                    if (line < text.split('\n').length && Math.abs(back - offset) > 40) return JSON.stringify({ edit, offset, back });
+                }
+                const at = random(parts.length);
+                random(2) ? parts.splice(at, 1 + random(2)) : parts.splice(at, 0, block(), block());
+                if (parts.length < 10) parts.push(block(), block(), block());
+            }
+            return 'same';
+        })()
+        """#)
+        XCTAssertEqual(result, "same")
+    }
+
+    func testBothEndsMeet() async throws {
+        let view = try await makeView()
+        let lines = (0..<400).map { $0 % 2 == 0 ? "Paragraph \($0)" : "" }
+        view.setContent(lines.joined(separator: "\n"))
+        view.scroll(toLine: 400)
+        try await wait(view, "document.documentElement.scrollHeight - innerHeight - scrollY <= 1")
+        view.scroll(toLine: 0)
+        try await wait(view, "scrollY === 0")
+        view.scroll(toLine: 200)
+        try await wait(view, "Math.abs(markdownScrollSync.currentLine() - 200) < 1")
+    }
+
+    func testOnlyScrollingByHandIsReported() async throws {
+        let view = try await makeVisibleView()
+        let proxy = MarkdownScrollProxy()
+        var reported = [Double]()
+        proxy.onScroll = { reported.append($0) }
+        view.setScrollProxy(proxy)
+        view.setContent((0..<300).map { "Paragraph \($0)\n" }.joined(separator: "\n"))
+        proxy.scroll(toLine: 300)
+        try await wait(view, "scrollY > 100")
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(reported, [], "the editor would be pushed back")
+
+        // Typing above keeps the preview with the editor.
+        view.setContent(String(repeating: "New\n\n", count: 50) + (0..<300).map { "Paragraph \($0)\n" }.joined(separator: "\n"))
+        try await wait(view, "root.textContent.includes('New') && Math.abs(markdownScrollSync.currentLine() - 300) < 1")
+    }
+
+    func testReusedPageForgetsTheEditor() async throws {
+        let view = try await makeView()
+        let proxy = MarkdownScrollProxy()
+        view.setScrollProxy(proxy)
+        XCTAssertTrue(proxy.view === view)
+        view.setContent("text")
+        view.dismantle()
+        XCTAssertNil(proxy.view)
+        proxy.scroll(toLine: 3)
+    }
+
+    private func paragraphs(_ count: Int) -> String {
+        (0..<count).map { "Paragraph \($0)\n" }.joined(separator: "\n")
+    }
+
+    /// What the last editor asked for must not pull the page back later.
+    func testAnotherProxyStartsAfresh() async throws {
+        let view = try await makeVisibleView()
+        let first = MarkdownScrollProxy()
+        view.setScrollProxy(first)
+        view.setContent(paragraphs(300))
+        first.scroll(toLine: 300)
+        try await wait(view, "scrollY > 100")
+        view.setScrollProxy(nil)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        _ = try await evaluate(view, "scrollTo(0, 0)")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        view.setContent("New\n\n" + paragraphs(300))
+        try await wait(view, "root.textContent.includes('New')")
+        let offset = try await evaluate(view, "scrollY")
+        XCTAssertEqual(offset, "0")
+        let second = MarkdownScrollProxy()
+        view.setScrollProxy(second)
+        view.setContent(paragraphs(301))
+        try await wait(view, "root.textContent.includes('Paragraph 300')")
+        let later = try await evaluate(view, "scrollY")
+        XCTAssertEqual(later, "0")
+    }
+
+    func testStyleChangesAreNotReportedAsScrolling() async throws {
+        let view = try await makeVisibleView()
+        let proxy = MarkdownScrollProxy()
+        var reported = [Double]()
+        proxy.onScroll = { reported.append($0) }
+        view.setScrollProxy(proxy)
+        view.setContent(paragraphs(300))
+        try await wait(view, "root.textContent.includes('Paragraph 299')")
+        // Read on by hand first, so there is a place to return to.
+        _ = try await evaluate(view, "scrollTo(0, 3000)")
+        try await wait(view, "scrollY === 3000")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(reported.count, 1)
+        _ = try await evaluate(view, "markdownPage.setStyle({}, { '--markdown-font-size': '24px' })")
+        try await wait(view, "scrollY > 3100")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(reported.count, 1, "the editor would move by itself")
+
+        // A text that gets shorter pulls the page up.
+        view.setContent(paragraphs(40))
+        try await wait(view, "scrollY < 3000")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(reported.count, 1)
+        view.setContent(paragraphs(300))
+        try await wait(view, "root.textContent.includes('Paragraph 299')")
+
+        // With an editor in charge, its line counts and not the old place.
+        proxy.scroll(toLine: 100)
+        try await wait(view, "Math.abs(markdownScrollSync.currentLine() - 100) < 1")
+        _ = try await evaluate(view, "markdownPage.setStyle({}, { '--markdown-font-size': '12px' })")
+        try await wait(view, "Math.abs(markdownScrollSync.currentLine() - 100) < 1")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(reported.count, 1)
+    }
+
+    /// On iOS the page hears about each scroll again a moment later, when it may
+    /// already be somewhere else.
+    func testFollowingAFastEditorIsNotReported() async throws {
+        let view = try await makeVisibleView()
+        let proxy = MarkdownScrollProxy()
+        var reported = [Double]()
+        proxy.onScroll = { reported.append($0) }
+        view.setScrollProxy(proxy)
+        view.setContent(paragraphs(300))
+        try await wait(view, "root.textContent.includes('Paragraph 299')")
+        for step in 0..<90 {
+            proxy.scroll(toLine: 300 + 300 * sin(Double(step) / 6))
+            try await Task.sleep(nanoseconds: 11_000_000)
+        }
+        try await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertEqual(reported, [])
+        try await wait(view, "Math.abs(markdownScrollSync.currentLine() - \(300 + 300 * sin(89.0 / 6))) < 1")
+    }
+
+    /// Scrolling right after the editor, for instance with the keyboard.
+    func testScrollingByHandRightAfterTheEditorIsReported() async throws {
+        let view = try await makeVisibleView()
+        let proxy = MarkdownScrollProxy()
+        var reported = [Double]()
+        proxy.onScroll = { reported.append($0) }
+        view.setScrollProxy(proxy)
+        view.setContent(paragraphs(300))
+        proxy.scroll(toLine: 300)
+        try await wait(view, "scrollY > 100")
+        _ = try await evaluate(view, "scrollBy(0, -500)")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(reported.count, 1)
+    }
+
+    func testLinesCannotBeForgedOrMiscounted() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            const line = selector => {
+                const element = root.querySelector(selector);
+                return Math.floor(markdownScrollSync.lineAt(element, element.getBoundingClientRect().left + 1, element.getBoundingClientRect().top + 1));
+            };
+            markdownPage.render('<b data-lines="90,91" data-markdown-lines="90,91">x</b>\n\n# a\n\ntext\n\n# b');
+            if (line('h1:last-child') !== 6) return 'forged ' + line('h1:last-child');
+            const names = Array.from(root.querySelectorAll('*')).flatMap(element => element.getAttributeNames());
+            if (names.some(name => /^data-lines./.test(name))) return 'left behind ' + names;
+            // Carriage returns alone are line breaks too.
+            markdownPage.render('a\r\r# b\r\rc\r\r# d');
+            if (line('h1:last-child') !== 6) return 'returns ' + line('h1:last-child');
+            if (markdownScrollSync.lineForOffset(1e9) !== 7) return 'end ' + markdownScrollSync.lineForOffset(1e9);
+            // A short document, whose end is far above the bottom of the page.
+            markdownPage.render('a\n\nb\n\nlast');
+            if (line('p:last-child') !== 4) return 'short ' + line('p:last-child');
+            // A note is shown at the end, wherever it is written.
+            markdownPage.render('a[^n]\n\n[^n]: note\n\n' + 'text\n\n'.repeat(50));
+            if (line('.footnotes li p') !== 2) return 'note ' + line('.footnotes li p');
+            return 'right';
+        })()
+        """#)
+        XCTAssertEqual(result, "right")
+    }
+
+    /// Lines that run together on the page are still lines of the source.
+    func testDoubleClickFindsTheLineWithinABlock() async throws {
+        let view = try await makeVisibleView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            const cases = [['**one**\n**two**\n**three**', ['one', 'two', 'three'], [0, 1, 2]], ['x\n\n```\naa\n\nbb\n```\n\nc', ['aa', 'bb', 'c'], [3, 5, 8]],
+                ['    aa\n    bb', ['aa', 'bb'], [0, 1]], ['- aa\n  bb\n  - cc\n    dd', ['aa', 'bb', 'cc', 'dd'], [0, 1, 2, 3]], ['> aa\n> bb', ['aa', 'bb'], [0, 1]],
+                ['aa  \nbb', ['aa', 'bb'], [0, 1]], ['~~~js\nlet aa = 1\nlet bb = 2\n~~~', ['aa', 'bb'], [1, 2]],
+                ['aa\nbb\ncc\n=====', ['aa', 'bb', 'cc'], [0, 1, 2]], ['<pre>aa\nbb</pre>', ['aa', 'bb'], [0, 1]], ['<pre>\n\naa\nbb</pre>', ['aa', 'bb'], [2, 3]],
+                ['-\n  aa\n  bb', ['aa', 'bb'], [1, 2]], ['<div>aa</div>\n\n<div>bb</div>', ['aa', 'bb'], [0, 2]], ['- [ ] aa\n  bb\n\n- cc', ['aa', 'bb', 'cc'], [0, 1, 3]],
+                ['x `y\nz` aa\nbb *c\ndd*', ['aa', 'bb', 'dd'], [1, 2, 3]], ['a <foo>aa\nbb</foo>\ncc', ['aa', 'bb', 'cc'], [0, 1, 2]], ['`KaTeX:x` aa\n`KaTeX:y` bb', ['aa', 'bb'], [0, 1]],
+                ['> ```\n> aa\n> bb\n> ```', ['aa', 'bb'], [1, 2]], ['|a|\n|-|\n|aa|\n|bb|', ['aa', 'bb'], [2, 3]], ['<b>q</b>\n\naa\n<!-- x\ny -->\nbb', ['aa', 'bb'], [2, 5]],
+                ['```\naa\nbb', ['aa', 'bb'], [1, 2]], ['aa\nhttps://e.org/ bb\ncc', ['aa', 'bb', 'cc'], [0, 1, 2]], ['aa  \nbb\\\ncc', ['aa', 'bb', 'cc'], [0, 1, 2]],
+                ['<div>aa</div>\nbb\ncc', ['aa', 'bb', 'cc'], [0, 1, 2]], ['- <!-- x\n  aa', ['aa'], [1]], ['- [x]\n  aa\n  bb', ['aa', 'bb'], [1, 2]],
+                ['\uFEFF# aa\n\n~~~\nbb\ncc\n~~~', ['aa', 'bb', 'cc'], [0, 3, 4]], ['aa  \n![bb](x.png)', ['aa', 'bb'], [0, 1]]];
+            for (const [text, words, wanted] of cases) {
+                markdownPage.render(text);
+                const found = words.map(word => {
+                    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+                    let node = walker.nextNode();
+                    while (!node.data.includes(word)) node = walker.nextNode();
+                    const range = document.createRange();
+                    range.setStart(node, node.data.indexOf(word));
+                    range.setEnd(node, node.data.indexOf(word) + word.length);
+                    const rect = range.getBoundingClientRect();
+                    const [x, y] = [rect.left + rect.width / 2, rect.top + rect.height / 2];
+                    return Math.floor(markdownScrollSync.lineAt(document.elementFromPoint(x, y), x, y));
+                });
+                if (found.join() !== wanted.join()) return JSON.stringify([text, found]);
+            }
+            return 'right';
+        })()
+        """#)
+        XCTAssertEqual(result, "right")
+    }
+
+    /// Knowing the lines must not change what is shown, nor take longer the more
+    /// spaces there are.
+    func testLinesOfUnusualTexts() async throws {
+        let view = try await makeVisibleView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            for (const [text, wanted] of [['<pre><code>a&#10;b\nc</code></pre>', 'a\nb\nc'], ['<pre>a&#13;&#10;b</pre>', 'a\nb'], ['a&#xad;b\nc', 'a\u00adb\nc']]) {
+                markdownPage.render(text);
+                if (root.textContent.trim() !== wanted) return JSON.stringify([text, root.textContent]);
+            }
+            // In a formula a line break ends a comment.
+            for (const text of ['<span class="math-inline">x%note&#13;&#10;+y</span>', '<span class="math-inline">x%note&#10;+y</span>', '<code>KaTeX:x%note&#10;+y</code>']) {
+                markdownPage.render(text);
+                if (root.querySelector('.katex-html')?.textContent !== 'x+y') return text + root.innerHTML;
+            }
+            // Counts them all the same, but never leads out of the document.
+            for (const text of ['aa&#10;bb&#10;cc', '- [ ] cc&#10;bb&#10;aa', '<div>A</div>aa&#13;&#10;bb&#13;&#10;cc', '<code>aa&#10;cc</code>']) {
+                markdownPage.render(text);
+                const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+                while (!walker.nextNode().data.includes('cc')) continue;
+                const range = document.createRange();
+                range.setStart(walker.currentNode, walker.currentNode.data.indexOf('cc'));
+                range.setEnd(walker.currentNode, walker.currentNode.data.indexOf('cc') + 2);
+                const box = range.getBoundingClientRect();
+                const found = markdownScrollSync.lineAt(document.elementFromPoint(box.left + 3, box.top + box.height / 2), box.left + 3, box.top + box.height / 2);
+                if (!(found >= 0 && found < 1)) return JSON.stringify([text, found]);
+            }
+            // The text goes on behind the tag, on the same line.
+            const long = 'word '.repeat(6000);
+            for (const text of ['<div>a</div>' + long, '<div>a</div> ' + long + '<br>', '<div>a</div> x **' + long + '** y']) {
+                markdownPage.render(text + '\n\nlast');
+                const height = document.documentElement.scrollHeight, half = markdownScrollSync.offsetForLine(0.5);
+                if (Math.abs(half - height / 2) > 100) return `half ${half} of ${height} ${text.slice(0, 20)}`;
+            }
+            // As tall as before, but not where it was.
+            markdownPage.render('w  \n'.repeat(200) + 'w');
+            markdownPage.setStyle({ paddingTop: '16px', paddingBottom: '496px' }, {});
+            const before = markdownScrollSync.offsetForLine(100);
+            markdownPage.setStyle({ paddingTop: '496px', paddingBottom: '16px' }, {});
+            const moved = markdownScrollSync.offsetForLine(100) - before;
+            if (Math.abs(moved - 480) > 2) return 'moved ' + moved;
+            markdownPage.render('<div>a</div>\nbb' + ' '.repeat(100000) + 'cc\n\nlast');
+            const start = performance.now();
+            markdownScrollSync.offsetForLine(3);
+            return performance.now() - start < 1000 ? 'right' : 'slow';
+        })()
+        """#)
+        XCTAssertEqual(result, "right")
+    }
+
+    /// The lines of one paragraph can have very different heights.
+    func testLinesOfAParagraphAreFoundWhereTheyAre() async throws {
+        let view = try await makeVisibleView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            markdownPage.render('word '.repeat(6000) + '  \nEND\n\n' + 'text\n\n'.repeat(3));
+            const p = root.querySelector('p');
+            const range = document.createRange();
+            range.setStart(p.lastChild, p.lastChild.data.indexOf('END'));
+            range.setEnd(p.lastChild, p.lastChild.length);
+            const top = () => range.getBoundingClientRect().top;
+            if (Math.abs(markdownScrollSync.offsetForLine(1) - top() - scrollY) > 5) return `line ${markdownScrollSync.offsetForLine(1)} ${top() + scrollY}`;
+            markdownScrollSync.scrollToLine(1);
+            if (top() < 0 || top() > innerHeight) return `hidden ${top()}`;
+            if (Math.abs(markdownScrollSync.lineForOffset(top() + scrollY + 1) - 1) > 0.2) return `back ${markdownScrollSync.lineForOffset(top() + scrollY + 1)}`;
+
+            // Neither what is indented nor what is hidden starts at the top.
+            markdownPage.render('text\n\n<div>\n    <details>\n    hidden\n    </details>\n' + '    word\n'.repeat(100) + '</div>\n\nlast');
+            const div = root.querySelector('div').getBoundingClientRect(), middle = markdownScrollSync.offsetForLine(56) - scrollY;
+            if (Math.abs(middle - (div.top + div.bottom) / 2) > 60) return `indented ${middle} in ${div.top} ${div.bottom}`;
+
+            // Lines that hold no text, or that stand next to raw HTML.
+            for (const [text, line, find] of [['  \n![END](x.png)', 1, '.markdown-blocked-image'], ['  \n`KaTeX:x`', 1, '.katex'], ['  \n<b>END</b>', 1, 'b'],
+                ['  \n![](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)', 1, 'img'], ['<div>a</div>\n', 2, 'b']]) {
+                markdownPage.render((line === 1 ? 'word '.repeat(6000) + text : text + 'word '.repeat(6000) + '<br>\n<b>END</b>') + '\n\nlast');
+                const target = root.querySelector(find).getBoundingClientRect().top + scrollY, offset = markdownScrollSync.offsetForLine(line);
+                if (Math.abs(offset - target) > 30) return `${text.slice(0, 30)} ${offset} for ${target}`;
+            }
+            // The last block ends above the notes, and a long text is cut in two.
+            for (const [text, line] of [['a[^1]\n\n' + Array.from({ length: 30 }, (_, i) => `[^${i + 1}]: note`).join('\n') + '\n\n```\n' + 'code\n'.repeat(60) + 'END\n```', 94],
+                [('a long line of words '.repeat(50) + '\n').repeat(100) + 'w\n'.repeat(2000) + '<b>END</b>', 2100], ['a <hr> b\nc\n' + 'word '.repeat(300) + '\n<b>END</b>', 3]]) {
+                markdownPage.render(text);
+                const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+                while (!walker.nextNode().data.includes('END')) continue;
+                range.setStart(walker.currentNode, walker.currentNode.data.indexOf('END'));
+                range.setEnd(walker.currentNode, walker.currentNode.data.indexOf('END') + 3);
+                const target = top() + scrollY, offset = markdownScrollSync.offsetForLine(line);
+                if (Math.abs(offset - target) > 30 || Math.abs(markdownScrollSync.lineForOffset(target + 1) - line) > (line > 2000 ? 80 : 2)) return `${text.slice(0, 20)} ${offset} for ${target}, line ${markdownScrollSync.lineForOffset(target + 1)}`;
+            }
+            // Right to left, the lines still go down the page.
+            for (const text of ['אב\nגד\nהו\nזח\nטי', 'אב\nab\nגד\ncd\nהו', 'ab\nאב\nגד\ncd']) for (const direction of ['rtl', 'ltr']) {
+                markdownPage.render(`<div dir="${direction}">${text}</div>\n\nlast`);
+                const offsets = [0, 1, 2, 3, 4].map(line => markdownScrollSync.offsetForLine(line));
+                if (offsets.some((offset, index) => index > 0 && offset <= offsets[index - 1])) return `${direction} ${text} ${offsets}`;
+            }
+
+            // Many short lines on one row, and lines that start within an element.
+            markdownPage.render(Array.from({ length: 600 }, (_, i) => i % 7 ? 'w' + i : '*w' + i + '*').join('\n') + '\n\nlast');
+            let before = -1;
+            for (let line = 0; line < 600; line += 0.5) {
+                const offset = markdownScrollSync.offsetForLine(line), back = markdownScrollSync.lineForOffset(offset);
+                if (offset < before) return `goes back ${line}`;
+                before = offset;
+                if (Math.abs(back - line) > 1) return `${line} became ${back}`;
+            }
+            return 'right';
+        })()
+        """#)
+        XCTAssertEqual(result, "right")
+    }
+
+    func testTopIsTheFirstLine() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, """
+        (() => {
+            root.style.padding = '0';
+            markdownPage.render('\\n'.repeat(100) + 'text\\n\\n'.repeat(200));
+            return markdownScrollSync.currentLine();
+        })()
+        """)
+        XCTAssertEqual(result, "0")
+    }
+
+    /// A page that can only move by a point still belongs to who moves it.
+    func testScrollingBackByOnePointIsNoticed() async throws {
+        let view = try await makeVisibleView()
+        let proxy = MarkdownScrollProxy()
+        var reported = [Double]()
+        proxy.onScroll = { reported.append($0) }
+        view.setScrollProxy(proxy)
+        view.setContent("text")
+        try await wait(view, "root.textContent.includes('text')")
+        _ = try await evaluate(view, "root.style.height = (innerHeight + 1 - (document.documentElement.scrollHeight - innerHeight) - parseFloat(getComputedStyle(root).paddingTop) - parseFloat(getComputedStyle(root).paddingBottom)) + 'px'")
+        let room = try await evaluate(view, "document.documentElement.scrollHeight - innerHeight")
+        XCTAssertEqual(room, "1")
+        proxy.scroll(toLine: 1)
+        try await wait(view, "scrollY === 1")
+        try await Task.sleep(nanoseconds: 700_000_000)
+        _ = try await evaluate(view, "(window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' })), scrollTo(0, 0))")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertEqual(reported, [0])
+    }
+
+    func testFirstBlockEndsWhereItEnds() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            root.style.paddingTop = '18px';
+            markdownPage.render('A' + '\n'.repeat(52) + 'B\n\n' + 'text\n\n'.repeat(100));
+            const rect = root.querySelector('p').getBoundingClientRect();
+            const lines = [0, (rect.top + rect.bottom) / 2, rect.bottom - 1].map(y => Math.floor(markdownScrollSync.lineForOffset(y + scrollY)));
+            return lines.join() === '0,0,0' || lines.join();
+        })()
+        """#)
+        XCTAssertEqual(result, "true")
+    }
+
+    /// A text that fits has nowhere to scroll, but the editor is still ahead.
+    func testShortTextKeepsTheRequest() async throws {
+        let view = try await makeVisibleView()
+        let proxy = MarkdownScrollProxy()
+        var reported = [Double]()
+        proxy.onScroll = { reported.append($0) }
+        view.setScrollProxy(proxy)
+        view.setContent(paragraphs(300))
+        proxy.scroll(toLine: 200)
+        try await wait(view, "Math.abs(markdownScrollSync.currentLine() - 200) < 1")
+        try await Task.sleep(nanoseconds: 700_000_000)
+        view.setContent("short")
+        try await wait(view, "root.textContent.trim() === 'short' && scrollY === 0")
+        try await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertEqual(reported, [])
+        view.setContent(paragraphs(300))
+        try await wait(view, "Math.abs(markdownScrollSync.currentLine() - 200) < 1")
+
+        // Larger type makes a text scroll that did not before.
+        view.setContent(paragraphs(12))
+        proxy.scroll(toLine: 24)
+        try await wait(view, "root.querySelectorAll('p').length === 12 && scrollY === 0")
+        _ = try await evaluate(view, "markdownPage.setStyle({}, { '--markdown-font-size': '60px' })")
+        try await wait(view, "scrollY > 100")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(reported, [])
+    }
+
+    func testGoingBackToWhereTheEditorWasIsReported() async throws {
+        let view = try await makeVisibleView()
+        let proxy = MarkdownScrollProxy()
+        var reported = [Double]()
+        proxy.onScroll = { reported.append($0) }
+        view.setScrollProxy(proxy)
+        view.setContent(paragraphs(300))
+        try await wait(view, "root.textContent.includes('Paragraph 299')")
+        _ = try await evaluate(view, """
+        (markdownScrollSync.scrollToLine(0), markdownScrollSync.scrollToLine(50),
+        requestAnimationFrame(() => requestAnimationFrame(() => { window.dispatchEvent(new Event('keydown')); scrollTo(0, 0); })))
+        """)
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(reported, [0])
+    }
+
+    func testAnotherProxyGetsOnlyItsOwn() async throws {
+        let view = try await makeVisibleView()
+        let first = MarkdownScrollProxy(), second = MarkdownScrollProxy()
+        var reported = [Double]()
+        second.onScroll = { reported.append($0) }
+        view.setScrollProxy(first)
+        view.setContent(paragraphs(300))
+        try await wait(view, "root.textContent.includes('Paragraph 299')")
+        // All of this before the page has answered once.
+        first.scroll(toLine: 100)
+        view.setScrollProxy(second)
+        second.scroll(toLine: 100)
+        try await wait(view, "Math.abs(markdownScrollSync.currentLine() - 100) < 1")
+        view.setContent(String(repeating: "New\n\n", count: 50) + paragraphs(300))
+        try await wait(view, "root.textContent.includes('New') && Math.abs(markdownScrollSync.currentLine() - 100) < 1")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(reported, [])
+
+        // Scrolled by hand for the first, and told only now.
+        view.setScrollProxy(first)
+        view.page?.webView.evaluateJavaScript("window.webkit.messageHandlers.mdPreviewDidScroll.postMessage([5, 3])", completionHandler: nil)
+        view.setScrollProxy(second)
+        first.scroll(toLine: 5)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(reported, [])
+    }
+
+    /// Such as a preview in a sheet above another one.
+    func testProxyReturnsToTheEarlierPreview() async throws {
+        let view = try await makeVisibleView(), other = try await makeVisibleView()
+        let proxy = MarkdownScrollProxy()
+        var reported = [Double]()
+        proxy.onScroll = { reported.append($0) }
+        view.setScrollProxy(proxy)
+        view.setContent(paragraphs(300))
+        try await wait(view, "root.textContent.includes('Paragraph 299')")
+        other.setScrollProxy(proxy)
+        XCTAssertTrue(proxy.view === other)
+        _ = try await evaluate(view, "scrollTo(0, 500)")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(reported, [])
+        other.dismantle()
+        XCTAssertTrue(proxy.view === view)
+        proxy.scroll(toLine: 100)
+        try await wait(view, "Math.abs(markdownScrollSync.currentLine() - 100) < 1")
+        view.dismantle()
+        XCTAssertNil(proxy.view)
+    }
+
+    /// A proxy that is gone reads as nil already when the view hears of it.
+    func testProxyThatIsGoneNoLongerLeads() async throws {
+        let view = try await makeVisibleView()
+        var proxy: MarkdownScrollProxy? = MarkdownScrollProxy()
+        view.setScrollProxy(proxy)
+        view.setContent(paragraphs(100))
+        try await wait(view, "root.textContent.includes('Paragraph 99')")
+        proxy?.scroll(toLine: 100)
+        try await wait(view, "Math.abs(markdownScrollSync.currentLine() - 100) < 1")
+        proxy = nil
+        view.setScrollProxy(nil)
+        let follows = try await evaluate(view, "markdownScrollSync.follow()")
+        XCTAssertEqual(follows, "false")
+    }
+
+    func testNewerRequestsWin() async throws {
+        let view = try await makeVisibleView()
+        let proxy = MarkdownScrollProxy()
+        var reported = [Double]()
+        proxy.onScroll = { reported.append($0) }
+        view.setScrollProxy(proxy)
+        view.setContent(paragraphs(300))
+        try await wait(view, "root.textContent.includes('Paragraph 299')")
+        // Scrolled by hand, and told only after the editor has asked for more.
+        view.page?.webView.evaluateJavaScript("window.webkit.messageHandlers.mdPreviewDidScroll.postMessage([5, 1])", completionHandler: nil)
+        proxy.scroll(toLine: 100)
+        proxy.scroll(toLine: 200)
+        proxy.scroll(toLine: .nan)
+        try await wait(view, "Math.abs(markdownScrollSync.currentLine() - 200) < 1")
+        XCTAssertEqual(reported, [])
+        // The request is still known after the page was lost.
+        view.webViewWebContentProcessDidTerminate(try XCTUnwrap(view.page?.webView))
+        try await wait(view, "root.textContent.includes('Paragraph 299') && Math.abs(markdownScrollSync.currentLine() - 200) < 1")
+    }
+
+    func testLateContentStaysWithTheEditor() async throws {
+        let view = try await makeVisibleView()
+        let proxy = MarkdownScrollProxy()
+        var reported = [Double]()
+        proxy.onScroll = { reported.append($0) }
+        view.setScrollProxy(proxy)
+        let words = String(repeating: "some words ", count: 40) + "\n\n"
+        view.setContent(String(repeating: words, count: 20) + "![](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)\n\n" + String(repeating: words, count: 60))
+        proxy.scroll(toLine: 110)
+        let place = "Math.abs(markdownScrollSync.currentLine() - 110) < 0.5"
+        try await wait(view, "root.querySelectorAll('p').length === 81 && \(place)")
+        try await Task.sleep(nanoseconds: 700_000_000)
+        _ = try await evaluate(view, """
+        root.querySelector('img').src = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='2000'/%3E"
+        """)
+        try await wait(view, "root.querySelector('img').height === 2000")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        try await wait(view, place)
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let before = try await evaluate(view, "document.documentElement.scrollHeight")
+        view.setMarkdownStyle(MarkdownStyle(fontFamily: "Probe", fontFaces: [MarkdownFontFace(fontFamily: "Probe", source: .fileURL(typewriterFont))]))
+        try await wait(view, "document.fonts.check('16px Probe') && Math.abs(document.documentElement.scrollHeight - \(before)) > 200")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        try await wait(view, place)
+        // At the end, a page that gets shorter has to move.
+        proxy.scroll(toLine: 163)
+        try await wait(view, "innerHeight + scrollY + 2 > document.documentElement.scrollHeight")
+        try await Task.sleep(nanoseconds: 700_000_000)
+        _ = try await evaluate(view, "root.querySelector('img').src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'")
+        try await Task.sleep(nanoseconds: 700_000_000)
+        try await wait(view, "innerHeight + scrollY + 2 > document.documentElement.scrollHeight")
+        XCTAssertEqual(reported, [])
+    }
+
+    func testScrollingSidewaysIsNotReported() async throws {
+        let view = try await makeVisibleView()
+        let proxy = MarkdownScrollProxy()
+        var reported = [Double]()
+        proxy.onScroll = { reported.append($0) }
+        view.setScrollProxy(proxy)
+        view.setContent(paragraphs(300))
+        try await wait(view, "root.textContent.includes('Paragraph 299')")
+        _ = try await evaluate(view, "(document.body.style.width = '3000px', scrollTo(0, 500))")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(reported.count, 1)
+        _ = try await evaluate(view, "scrollTo(200, 500)")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(reported.count, 1)
+    }
+
+    func testClosedDetailsHaveNoPlaceOnThePage() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            const many = (word, n) => (word + '\n\n').repeat(n);
+            markdownPage.render(many('before', 100) + '<details><summary>s</summary>\n\n' + many('# inside', 100) + many('inside', 100) + '</details>\n\n' + many('after', 100) + '# end');
+            const line = 100 * 2 + 2 + 400 + 2 + 200;
+            const right = () => {
+                // Both ways, and on both sides of what is hidden.
+                const top = element => element.getBoundingClientRect().top + scrollY;
+                const all = root.querySelectorAll(':scope > p');
+                return Math.abs(markdownScrollSync.offsetForLine(line) - top(root.querySelector(':scope > h1'))) < 2 &&
+                    (!root.querySelector('details').open ||
+                        Math.abs(markdownScrollSync.offsetForLine(402) - top(root.querySelector('details p'))) < 20) &&
+                    Math.abs(markdownScrollSync.lineForOffset(top(all[50]) + 1) - 100) < 2 &&
+                    Math.abs(markdownScrollSync.lineForOffset(top(all[150]) + 1) - (604 + 100)) < 2;
+            };
+            const toggle = isOpen => {
+                root.querySelector('details').open = isOpen;
+                root.querySelector('details').dispatchEvent(new Event('toggle'));
+                return right();
+            };
+            return [right(), toggle(true), toggle(false)].join(' ');
+        })()
+        """#)
+        XCTAssertEqual(result, "true true true")
+    }
+
     /// Removing what could cover the page must not take formulas apart.
     func testStylesOfFormulasAreKept() async throws {
         let view = try await makeView()

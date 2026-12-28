@@ -92,6 +92,11 @@ when one is likely to follow.
 - ``SwiftUICore/View/markdownStyle(_:)``
 - ``SwiftUICore/View/markdownAllowsRemoteImages(_:)``
 
+### Scrolling along with an editor
+
+- ``MarkdownScrollProxy``
+- ``SwiftUICore/View/markdownScrollProxy(_:)``
+
 ### Styling
 
 - ``MarkdownStyle``

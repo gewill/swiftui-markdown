@@ -41,6 +41,9 @@ adds on top of that baseline.
 
 - `markdownAllowsRemoteImages(_:)`.
 - `Markdown.prewarm()`, which loads a page ahead of the first preview.
+- `MarkdownScrollProxy` and `markdownScrollProxy(_:)`, which keep a preview and
+  an editor at the same source line while either is scrolled, and report the
+  line that is double-clicked.
 - `MarkdownStyle.scalesWithTextSize`, which makes the text follow the reader's
   text size setting. Off by default.
 - Text in the preview can be selected and copied. Only code could be before.
