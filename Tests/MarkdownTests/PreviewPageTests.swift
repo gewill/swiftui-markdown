@@ -527,6 +527,8 @@ final class PreviewPageTests: XCTestCase {
         let view = try await makeView()
         view.setContent("a[^private]\n\n" + String(repeating: "line\n\n", count: 200) + "[^private]: note")
         try await wait(view, "root.querySelector('.footnotes') !== null")
+        // On iOS a scroll is undone while the scroll view still learns the size.
+        try await Task.sleep(nanoseconds: 300_000_000)
         _ = try await evaluate(view, "root.querySelector('sup a').click()")
         try await wait(view, "scrollY > 1000")
         let place = try await evaluate(view, "location.href + history.length")
@@ -534,7 +536,6 @@ final class PreviewPageTests: XCTestCase {
         view.setContent("[go](#end)\n\n" + String(repeating: "line\n\n", count: 200) + "<a name=\"end\">end</a>")
         try await wait(view, "root.querySelector('a[name]') !== null")
         _ = try await evaluate(view, "scrollTo(0, 0)")
-        // On iOS the scroll view has to catch up before the next scroll.
         try await Task.sleep(nanoseconds: 300_000_000)
         _ = try await evaluate(view, "root.querySelector('a').click()")
         try await wait(view, "scrollY > 1000")
