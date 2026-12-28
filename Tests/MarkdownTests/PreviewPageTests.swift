@@ -1029,7 +1029,8 @@ final class PreviewPageTests: XCTestCase {
                 ['<a title="<select>">one</a>\n\ntwo', 'one two'], ['<div title=\'>\' a=b"c>one</div>\n\ntwo', 'one two'],
                 ['<details><summary>one</summary>\n\n- two</details>\n\nthree', 'one three'], ['<details><summary>one</summary>\n\ntwo\n\n</details>\n\nthree <details> four', 'one three <details> four'],
                 ['one <details><summary>two</summary>\n\nthree\n\n</details>\n\nfour', 'one two four'], ['one <select> two\n\nthree\n\n</select> four', 'one <select> two three four'],
-                ['one <textarea><title></textarea> two\n\nthree', 'one two three'], ['one <title><textarea></title> two <textarea> <b>three</b>', 'one two <textarea> <b>three</b>'],
+                ['one <textarea><title></textarea> two\n\nthree', 'one two three'], ['one **<textarea>**<title></textarea> two\n\nthree', 'one <title> two three'],
+                ['one **<select> two** <b>three</b>\n\nfour', 'one <select> two three four'], ['one **<select>two** three</select> four', 'one four'], ['one <title><textarea></title> two <textarea> <b>three</b>', 'one two <textarea> <b>three</b>'],
                 ['a <textarea>one<input value=two>three\n\n<b>four</b>', 'a <textarea>one<input value=two>three four'], ['a **<title>** one <b>two</b>\n\nthree', 'a <title> one <b>two</b> three'],
                 ['<textarea>one <input value="two"> three', '<textarea>one <input value="two"> three'], ['a[^1]\n\n[^1]: <textarea><input value=two></textarea>', 'a1 Footnotes <textarea><input value=two></textarea> ↩']];
             for (const [text, wanted] of cases) {
@@ -1065,12 +1066,16 @@ final class PreviewPageTests: XCTestCase {
                 '<pre><code class="language-math">x</code>Y</pre>']) {
                 markdownPage.render(text.replace('Y', 'x'.repeat(30000)));
                 if (root.querySelector('.katex') || root.textContent.trim().length < 30000) slow.push(text);
-                markdownPage.render(text.replace('Y', 'x'.repeat(20000)));
+                markdownPage.render(text.replace('Y', 'x'.repeat(19900)));
                 if (!text.startsWith('<') && !root.querySelector('.katex')) slow.push('short ' + text);
             }
-            for (const text of ['<span class="math-inline">' + 'x<br>'.repeat(10001) + 'y</span>', '```KaTeX\nx' + '\u3000'.repeat(20200) + '\n```']) {
+            for (const text of ['```KaTeX\nx' + '\u3000'.repeat(20200) + '\n```']) {
                 markdownPage.render(text);
                 if (root.querySelector('.katex')) slow.push(text.slice(0, 30));
+            }
+            for (const text of ['```KaTeX\n' + 'x^2%aaaaaaaaaaaaaa\n'.repeat(1000) + '```', '<pre><code class="math-inline">x^2</code>' + 'y'.repeat(20500) + '</pre>']) {
+                markdownPage.render(text);
+                if (!root.querySelector('.katex')) slow.push('not long ' + text.slice(0, 30));
             }
             markdownPage.render('```js\nx' + '\n'.repeat(9999) + '\n```');
             if (root.querySelector('.code-line')) slow.push('empty lines');

@@ -90,6 +90,8 @@ const markdownPage = (() => {
     // What holds a sentence, with each of its tags in a node of its own.
     const sentences = new Set(['paragraph', 'heading', 'tableCell']);
 
+    const tagsOf = node => node.type === 'html' ? [node] : (node.children || []).flatMap(tagsOf);
+
     /// Someone who writes about a <select> does not mean one. Without its end it
     /// would take the rest of the document with it, so it is shown as text.
     /// Works on the parsed document: what stands in code is no tag. `showsAll`
@@ -102,10 +104,7 @@ const markdownPage = (() => {
         const isText = new WeakSet();
         // Reads them in order: up to its end, or to that of the sentence, such a
         // tag takes whatever comes as text.
-        const readSentence = (sentence, showsAll) => {
-            const nodes = [];
-            const collect = node => node.type === 'html' ? nodes.push(node) : node.children?.forEach(collect);
-            collect(sentence);
+        const readSentence = (nodes, showsAll) => {
             const tags = nodes.map(node => tagsIn(node.value, true)[0]);
             const lastEnd = new Map();
             tags.forEach((tag, index) => { if (tag?.isClosing) lastEnd.set(tag.name, index); });
@@ -125,11 +124,13 @@ const markdownPage = (() => {
         // From the end to the start. Returns the closing tags in `node` that
         // have nothing to close in there.
         const visit = (node, showsAll) => {
-            if (sentences.has(node.type)) readSentence(node, showsAll);
+            // Bold text and links are no bounds for the tags around and in them.
+            const children = sentences.has(node.type) ? tagsOf(node) : node.children;
+            if (children !== node.children) readSentence(children, showsAll);
             const closing = new Map();
             const countsOf = name => name === 'details' ? closingDetails : closing;
             const count = (name, change) => countsOf(name).set(name, (countsOf(name).get(name) || 0) + change);
-            for (const child of node.children.slice().reverse()) {
+            for (const child of children.slice().reverse()) {
                 // Notes move to the end of the page, away from what could close them.
                 if (child.children) visit(child, showsAll || child.type === 'footnoteDefinition').forEach((number, name) => count(name, number));
                 if (child.type !== 'html' || isText.has(child)) continue;
@@ -220,17 +221,6 @@ const markdownPage = (() => {
         return [hide, highlight, show, ...others.filter(plugin => !plugin[1]?.test)];
     }
 
-    /// Whether a formula is, counting the line breaks that the parser puts around
-    /// elements. Leaves some for what belongs to the block, such as its copy button.
-    function isTooLong(formula) {
-        let room = maxFormula + 100;
-        const visit = node => {
-            room -= node.children ? 2 : (node.value || '').length;
-            return room < 0 || (node.children || []).some(visit);
-        };
-        return visit(formula);
-    }
-
     /// Code is a formula if it says so with "KaTeX:". The parser would take
     /// `katex.min.css` for one as well, unless it finds something else there. So
     /// is a formula that would take many seconds.
@@ -239,7 +229,7 @@ const markdownPage = (() => {
             if (node.tagName !== 'code') return node.children?.forEach(visit);
             const text = codeText(node);
             const isFormula = /^katex:/i.test(text) || /language-katex/i.test(node.properties?.className);
-            if (isFormula ? isTooLong(node) : /^katex/i.test(text)) node.tagName = 'kept-code';
+            if (isFormula ? text.length > maxFormula : /^katex/i.test(text)) node.tagName = 'kept-code';
         };
     }
 
@@ -299,9 +289,11 @@ const markdownPage = (() => {
                     .filter(name => !/^(?:katex|copied|markdown-)/i.test(name));
                 // These make a formula of anything.
                 const isMath = name => /^(?:language-math|math-inline|math-display)$/.test(name);
-                // Of a code block the parser takes all.
-                const formula = node.tagName === 'code' && parent?.tagName === 'pre' ? parent : node;
-                node.properties[key] = names.some(isMath) && isTooLong(formula) ? names.filter(name => !isMath(name)) : names;
+                const { length } = names.some(isMath) ? codeText(node) : '';
+                // The parser takes all of the block for the formula, also what
+                // raw HTML has put next to the code.
+                const isPart = names.includes('language-math') && parent?.tagName === 'pre' && codeText(parent).length !== length;
+                node.properties[key] = length > maxFormula || isPart ? names.filter(name => !isMath(name)) : names;
             }
             if (node.tagName === 'pre') {
                 const button = copyElement();
@@ -383,7 +375,7 @@ const markdownPage = (() => {
         // Which macro is one too many depends on all that come before it.
         const isOver = letters => letters > maxMacroLetters;
         const rest = pieces.slice(pieces.length - unchanged).map(piece => {
-            const isSame = piece.before === macroLetters || (isOver(piece.before) && isOver(macroLetters)) ||
+            const isSame = piece.macroLetters === 0 || piece.before === macroLetters || (isOver(piece.before) && isOver(macroLetters)) ||
                 !isOver(Math.max(piece.before, macroLetters) + piece.macroLetters);
             if (!isSame) return parsePiece(piece.source);
             piece.before = macroLetters;
