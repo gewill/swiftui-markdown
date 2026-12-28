@@ -512,7 +512,7 @@ final class PreviewPageTests: XCTestCase {
                 ['x `y\nz` aa\nbb *c\ndd*', ['aa', 'bb', 'dd'], [1, 2, 3]], ['a <foo>aa\nbb</foo>\ncc', ['aa', 'bb', 'cc'], [0, 1, 2]], ['`KaTeX:x` aa\n`KaTeX:y` bb', ['aa', 'bb'], [0, 1]],
                 ['> ```\n> aa\n> bb\n> ```', ['aa', 'bb'], [1, 2]], ['|a|\n|-|\n|aa|\n|bb|', ['aa', 'bb'], [2, 3]], ['<b>q</b>\n\naa\n<!-- x\ny -->\nbb', ['aa', 'bb'], [2, 5]],
                 ['```\naa\nbb', ['aa', 'bb'], [1, 2]], ['aa\nhttps://e.org/ bb\ncc', ['aa', 'bb', 'cc'], [0, 1, 2]], ['aa  \nbb\\\ncc', ['aa', 'bb', 'cc'], [0, 1, 2]],
-                ['<div>aa</div>\nbb\ncc', ['aa', 'bb', 'cc'], [0, 1, 2]], ['- <!-- x\n  aa', ['aa'], [1]]];
+                ['<div>aa</div>\nbb\ncc', ['aa', 'bb', 'cc'], [0, 1, 2]], ['- <!-- x\n  aa', ['aa'], [1]], ['- [x]\n  aa\n  bb', ['aa', 'bb'], [1, 2]]];
             for (const [text, words, wanted] of cases) {
                 markdownPage.render(text);
                 const found = words.map(word => {
@@ -549,6 +549,11 @@ final class PreviewPageTests: XCTestCase {
             markdownScrollSync.scrollToLine(1);
             if (top() < 0 || top() > innerHeight) return `hidden ${top()}`;
             if (Math.abs(markdownScrollSync.lineForOffset(top() + scrollY + 1) - 1) > 0.2) return `back ${markdownScrollSync.lineForOffset(top() + scrollY + 1)}`;
+
+            // Neither what is indented nor what is hidden starts at the top.
+            markdownPage.render('text\n\n<div>\n    <details>\n    hidden\n    </details>\n' + '    word\n'.repeat(100) + '</div>\n\nlast');
+            const div = root.querySelector('div').getBoundingClientRect(), middle = markdownScrollSync.offsetForLine(56) - scrollY;
+            if (Math.abs(middle - (div.top + div.bottom) / 2) > 60) return `indented ${middle} in ${div.top} ${div.bottom}`;
 
             // Many short lines on one row, and lines that start within an element.
             markdownPage.render(Array.from({ length: 600 }, (_, i) => i % 7 ? 'w' + i : '*w' + i + '*').join('\n') + '\n\nlast');

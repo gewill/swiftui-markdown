@@ -36,6 +36,8 @@ const markdownScrollSync = (() => {
 
     const breaks = source => (source.match(/\r\n|\r|\n/g) || []).length;
 
+    const leadingBreaks = text => breaks(/^[\r\n]*/.exec(text)[0]);
+
     const textOf = node => node.value || (node.children || []).map(textOf).join('');
 
     // -1 is the line above the first one, where a text may start with a break.
@@ -63,14 +65,15 @@ const markdownScrollSync = (() => {
                 run = '';
             }
             let { value } = child;
-            if (tagName === 'pre' && index === 0) {
-                // The first line break in a <pre> is not part of it, and the
-                // position does not tell whether it was there.
-                value = value.replace(/^(?:\r\n|\r|\n)/, '');
-                const leading = text => breaks(/^[\r\n]*/.exec(text)[0]);
-                if (start?.line) line = start.line - 1 + Math.max(0, leading(source.slice(start.offset)) - leading(value));
-            } else if (start?.line) {
+            // The first line break in a <pre> is not part of it.
+            if (tagName === 'pre' && index === 0) value = value.replace(/^(?:\r\n|\r|\n)/, '');
+            if (start?.line) {
                 line = start.line - 1;
+                // The position does not tell whether a line break was left out.
+                if (/[\r\n]/.test(source[start.offset])) line += Math.max(0, leadingBreaks(source.slice(start.offset)) - leadingBreaks(value));
+            } else if (end?.line && children[index - 1]?.tagName === 'input') {
+                // After the box of a task a line break turns into a space.
+                line = end.line - 1 - breaks(value);
             } else if (index === 0 && /^(?:li|blockquote)$/.test(tagName) && value[0] === '\n') {
                 // This line break only sets the HTML apart.
                 line -= 1;
@@ -195,6 +198,13 @@ const markdownScrollSync = (() => {
     // A short text ends above the bottom of the page.
     const textEnd = () => Math.min(contentHeight(), root.getBoundingClientRect().bottom + window.scrollY);
 
+    function rectOf({ node, offset }) {
+        const range = document.createRange();
+        range.setStart(node, offset);
+        range.setEnd(node, offset + 1);
+        return range.getClientRects()[0];
+    }
+
     /// Where the lines after the first one start in the text of a block, up to
     /// `limit`, where it ends or the next one starts.
     function lineStarts(block, limit) {
@@ -207,9 +217,19 @@ const markdownScrollSync = (() => {
             if (!linesOf.has(node)) continue;
             let line = block.first + linesOf.get(node);
             if (line >= limit) break;
+            let isHidden = false;
             const add = offset => {
-                if (line <= latest || line >= limit || offset >= node.length) return;
-                starts.push({ line, node, offset });
+                if (isHidden || line <= latest || line >= limit) return;
+                // Neither an indentation nor an empty line has a place on the page.
+                while (/[ \t\f]/.test(node.data[offset])) offset += 1;
+                if (offset >= node.length || /[\r\n]/.test(node.data[offset])) return;
+                const start = { line, node, offset };
+                if (starts[starts.length - 1]?.node !== node && !rectOf(start)) {
+                    // Inside a closed <details>.
+                    isHidden = true;
+                    return;
+                }
+                starts.push(start);
                 latest = line;
             };
             add(0);
@@ -223,11 +243,8 @@ const markdownScrollSync = (() => {
 
     /// The offset of a line in the text of a block. Several may share a row, and
     /// are then spread over its height.
-    function offsetOfStart({ node, offset }, { element }) {
-        const range = document.createRange();
-        range.setStart(node, offset);
-        range.setEnd(node, offset + 1);
-        const rect = range.getBoundingClientRect();
+    function offsetOfStart(start, { element }) {
+        const rect = rectOf(start) || element.getBoundingClientRect();
         const box = element.getBoundingClientRect();
         const across = box.width > 0 ? Math.min(1, Math.max(0, (rect.left - box.left) / box.width)) : 0;
         return rect.top + window.scrollY + across * rect.height;
