@@ -66,7 +66,7 @@ adds on top of that baseline.
   block above the viewport on each frame.
 
 - What takes the renderer quadratic time or worse has a limit. Code of more than
-  2,000 lines is shown without colours, tables of more than 100,000 cells do not
+  1,000 lines is shown without colours, tables of more than 100,000 cells do not
   fill up short rows, formulas of more than 20,000 characters are shown as code,
   and macros that expand to more than that are an error.
 - KaTeX fonts ship as woff2 only, which every supported system reads. The

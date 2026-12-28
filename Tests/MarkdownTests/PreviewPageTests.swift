@@ -1082,6 +1082,12 @@ final class PreviewPageTests: XCTestCase {
             if (root.querySelector('.code-line')) slow.push('empty lines');
             markdownPage.render('```KaTeX\n\\def\\a{\\verb|' + 'x'.repeat(700) + '|}' + '\\a'.repeat(100) + '\n```');
             if (!root.querySelector('.katex-error')) slow.push('verb');
+            for (const count of [1000, 1001]) {
+                const lines = Array.from({ length: count }, (_, index) => `let a = ${index};`).join('\n');
+                markdownPage.render('```js\n' + lines + '\n```');
+                const isColored = root.querySelector('.token') !== null;
+                if (isColored !== (count === 1000) || root.querySelector('code').textContent.trim() !== lines) return `${count} lines ${isColored}`;
+            }
             const big = { table: '|' + 'a|'.repeat(2000) + '\n|' + '-|'.repeat(2000) + '\n' + '|\n'.repeat(2000), code: '```js\n' + 'a\n'.repeat(20000) + '```',
                 macro: '```KaTeX\n\\def\\a{' + 'x'.repeat(5000) + '}' + '\\a'.repeat(1000) + '\n```', growing: '```KaTeX\n\\def\\a#1{\\a{#1#1}}\\a{x}\n```',
                 macros: ('```KaTeX\n\\def\\a{' + 'x'.repeat(100) + '}' + '\\a'.repeat(150) + '\n```\n\n').repeat(100), formula: '```KaTeX\n' + 'a'.repeat(90000) + '\n```' };
