@@ -97,7 +97,10 @@ const sanitizeMarkdown = (() => {
     /// is inserted, and by then it only holds what is allowed.
     return (html, { allowsRemoteImages = false } = {}) => {
         const template = document.createElement('template');
-        template.innerHTML = html;
+        // What comes first decides how a template reads the rest: after a <col> it
+        // would only take columns.
+        template.innerHTML = '<br>' + html;
+        template.content.firstChild.remove();
         unwrapForms(template.content);
         for (const element of template.content.querySelectorAll(droppedTags.replace(/ /g, ','))) element.remove();
 
