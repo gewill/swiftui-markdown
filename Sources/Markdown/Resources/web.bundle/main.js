@@ -364,11 +364,25 @@ const markdownPage = (() => {
 
     function renderPieces(text, pieceSize) {
         const { head, tail: unchanged, middle } = markdownPieces(pieces.map(piece => piece.source), text, pieceSize);
+        // Reuse only a freshly parsed fragment within this render. Each copy
+        // has its own DOM and line map and consumes the same macro budget.
+        let lastMacroPiece;
         const parsePiece = source => {
             const before = macroLetters;
+            if (lastMacroPiece?.source === source && before + lastMacroPiece.macroLetters <= maxMacroLetters) {
+                macroLetters += lastMacroPiece.macroLetters;
+                const nodes = lastMacroPiece.nodes.map(node => {
+                    const copy = node.cloneNode(true);
+                    markdownScrollSync.transfer(node, copy);
+                    return copy;
+                });
+                return { source, nodes, before, macroLetters: lastMacroPiece.macroLetters };
+            }
             const content = parse(source);
             content.append('\n');
-            return { source, nodes: Array.from(content.childNodes), before, macroLetters: macroLetters - before };
+            const piece = { source, nodes: Array.from(content.childNodes), before, macroLetters: macroLetters - before };
+            lastMacroPiece = piece.macroLetters > 0 && macroLetters <= maxMacroLetters ? piece : undefined;
+            return piece;
         };
         const previous = pieces[head - 1];
         macroLetters = head > 0 ? previous.before + previous.macroLetters : 0;
