@@ -30,14 +30,14 @@ const sanitizeMarkdown = (() => {
     const droppedTags = 'script style iframe object embed noscript noframes noembed template head title textarea select';
     // A style may change how text looks, but not put it on top of the rest: a
     // link could cover the whole preview. The second group is what KaTeX builds
-    // formulas with, in units of the text size and never by much.
+    // formulas with, in units of the text size. One of many rows is tall.
     const textStyles = new Set(('color background-color text-align font-weight font-style ' +
         'text-decoration-line text-decoration-style text-decoration-color text-decoration-thickness').split(' '));
     const formulaStyles = new Set(('vertical-align height width min-width top bottom left margin-top margin-right margin-bottom margin-left ' +
         'padding-left padding-right border-top-width border-right-width border-bottom-width border-left-width ' +
         'border-right-style border-top-style border-bottom-style border-left-style').split(' '));
     const isSmall = value => /^(?:0|solid|dashed|none|100%|calc\(100% [-+] -?[\d.]+em\)|-?[\d.]+(?:em|px))$/.test(value) &&
-        !(Math.abs(parseFloat(value)) > 100);
+        !(Math.abs(parseFloat(value)) > 10000);
 
     function sanitizeStyle(element) {
         const { style } = element;

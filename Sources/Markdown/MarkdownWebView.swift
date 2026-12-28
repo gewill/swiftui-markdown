@@ -45,6 +45,11 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
     private var needsRender = false
     /// Tells a render that was running when its page went away from a current one.
     private var renderGeneration = 0
+    /// How often in a row the content process went down while rendering.
+    private var crashes = 0
+    private var lastRendered = ""
+    /// The failure can be reported before the end of the process is.
+    private var hasFailed = false
     private var currentStyle: MarkdownStyle?
     private var currentTheme: ColorScheme?
 
@@ -110,12 +115,22 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
             return
         }
         isRendering = true
+        if value != lastRendered {
+            // Changed, it deserves another try. Once.
+            lastRendered = value
+            crashes = min(crashes, 1)
+        }
+        let isPlain = crashes > 1
         let generation = renderGeneration
-        callPage("render", Self.javascriptStringLiteral(value)) { [weak self] _ in
+        callPage(isPlain ? "renderPlain" : "render", Self.javascriptStringLiteral(value)) { [weak self] error in
             guard let self = self, self.renderGeneration == generation else {
                 return
             }
             self.isRendering = false
+            self.hasFailed = error != nil
+            if error == nil, !isPlain {
+                self.crashes = 0
+            }
             if self.needsRender {
                 self.needsRender = false
                 self.executeSetContent(self.currentContent)
@@ -127,6 +142,7 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
         renderGeneration += 1
         isRendering = false
         needsRender = false
+        hasFailed = false
     }
 
     private func executeSetTheme(_ theme: ColorScheme) {
@@ -218,6 +234,10 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
         Self.log("web content process terminated, reloading the preview")
 
         pageLoaded = false
+        // A document that takes the process down would do so again and again.
+        if isRendering || hasFailed {
+            crashes += 1
+        }
         requeueEverything()
         page?.load()
     }
@@ -249,6 +269,7 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
         pageLoaded = false
         resetRendering()
         currentContent = ""
+        lastRendered = ""
         pendingContent = nil
         PreviewPage.recycle(page)
     }
