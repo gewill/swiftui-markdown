@@ -87,6 +87,9 @@ const markdownPage = (() => {
         return tags;
     }
 
+    // What can hold tags in the middle of a sentence.
+    const holdsPhrases = new Set(['paragraph', 'heading', 'tableCell', 'emphasis', 'strong', 'delete', 'link', 'linkReference']);
+
     /// Someone who writes about a <select> does not mean one. Without its end it
     /// would take the rest of the document with it, so it is shown as text.
     /// Works on the parsed document: what stands in code is no tag. `showsAll`
@@ -95,6 +98,15 @@ const markdownPage = (() => {
         // The part of a <details> that folds is often written as Markdown, with
         // the tags around it in different blocks.
         const closingDetails = new Map();
+        // The nodes after which nothing in the sentence is HTML any more.
+        const beforeText = new WeakSet();
+        const shown = new WeakSet();
+        const showAsText = node => {
+            if (shown.has(node)) return;
+            shown.add(node);
+            node.children?.forEach(showAsText);
+            if (node.type === 'html') node.value = node.value.replace(/</g, '&lt;');
+        };
         // From the end to the start. Returns the closing tags in `node` that
         // have nothing to close in there.
         const visit = (node, showsAll) => {
@@ -118,6 +130,7 @@ const markdownPage = (() => {
                         // What follows was no HTML in there, and still is none.
                         parts = [];
                         textStart = index;
+                        beforeText.add(child);
                     } else {
                         // Its attributes may hold more that looks like a tag.
                         parts.push(value.slice(end, rest), value.slice(index, end).replace(/</g, '&lt;'));
@@ -125,6 +138,11 @@ const markdownPage = (() => {
                     rest = index;
                 }
                 child.value = value.slice(0, rest) + parts.reverse().join('') + value.slice(textStart).replace(/</g, '&lt;');
+            }
+            const first = holdsPhrases.has(node.type) ? node.children.findIndex(child => beforeText.has(child)) : -1;
+            if (first >= 0) {
+                beforeText.add(node);
+                node.children.slice(first + 1).forEach(showAsText);
             }
             return closing;
         };
@@ -182,7 +200,7 @@ const markdownPage = (() => {
         const long = [];
         const hide = () => function visit(node) {
             if (node.tagName !== 'pre') return node.children?.forEach(visit);
-            if (codeText(node).split('\n').length <= 2000) return;
+            if (codeText(node).trimEnd().split('\n').length <= 2000) return;
             node.tagName = 'long-pre';
             long.push(node);
         };
@@ -200,25 +218,28 @@ const markdownPage = (() => {
             if (node.tagName !== 'code') return node.children?.forEach(visit);
             const text = codeText(node);
             const isFormula = /^katex:/i.test(text) || /language-katex/i.test(node.properties?.className);
-            if (isFormula ? text.length > maxFormula : /^katex/i.test(text)) node.tagName = 'kept-code';
+            if (isFormula ? text.trim().length > maxFormula + 'katex:'.length : /^katex/i.test(text)) node.tagName = 'kept-code';
         };
     }
 
     /// The parser only counts how often a formula uses macros, whatever they turn
     /// into. This is where it keeps those that the formula defines, and adds up
     /// what comes out of them.
+    const maxMacroLetters = 3 * maxFormula;
     let macroLetters = 0;
     function makeMacros() {
         let letters = 0;
-        const count = amount => {
+        // One token can hold any number of them, as in \verb.
+        const count = tokens => {
+            const amount = tokens.reduce((sum, token) => sum + Math.max(1, token.text?.length || 0), 0);
             letters += amount;
             macroLetters += amount;
-            if (letters > maxFormula || macroLetters > 3 * maxFormula) throw new Error('the macros are too long');
+            if (letters > maxFormula || macroLetters > maxMacroLetters) throw new Error('the macros are too long');
         };
         return new Proxy({}, {
             get(macros, name) {
                 const macro = macros[name];
-                if (Array.isArray(macro?.tokens)) count(macro.tokens.length);
+                if (Array.isArray(macro?.tokens)) count(macro.tokens);
                 return macro;
             },
             set(macros, name, macro) {
@@ -227,7 +248,7 @@ const markdownPage = (() => {
                     macro.tokens.slice = function () {
                         const copy = Array.from(this);
                         copy.splice = function (start, removed, ...added) {
-                            count(added.length);
+                            count(added);
                             return Array.prototype.splice.call(this, start, removed, ...added);
                         };
                         return copy;
@@ -253,8 +274,12 @@ const markdownPage = (() => {
             // A comment can add a class as well, under whatever spelling it likes.
             for (const key of buttons.has(node) ? [] : Object.keys(node.properties || {})) {
                 if (!/^class(?:name)?$/i.test(key)) continue;
-                node.properties[key] = [].concat(node.properties[key]).flatMap(name => String(name).split(/\s+/))
+                const names = [].concat(node.properties[key]).flatMap(name => String(name).split(/\s+/))
                     .filter(name => !/^(?:katex|copied|markdown-)/i.test(name));
+                // These make a formula of anything.
+                const isMath = name => /^(?:language-math|math-inline|math-display)$/.test(name);
+                const isTooLong = names.some(isMath) && codeText(node).trim().length > maxFormula;
+                node.properties[key] = isTooLong ? names.filter(name => !isMath(name)) : names;
             }
             if (node.tagName === 'pre') {
                 const button = copyElement();
@@ -299,7 +324,6 @@ const markdownPage = (() => {
     /// previous one in place would pass it off as this one.
     function render(source, pieceSize) {
         if (isPlain) clearContent();
-        macroLetters = 0;
         try {
             renderPieces(source, pieceSize);
         } catch (error) {
@@ -324,16 +348,30 @@ const markdownPage = (() => {
     }
 
     function renderPieces(text, pieceSize) {
-        const { head, tail, middle } = markdownPieces(pieces.map(piece => piece.source), text, pieceSize);
+        let { head, tail, middle } = markdownPieces(pieces.map(piece => piece.source), text, pieceSize);
+        const parsePieces = (sources, kept) => {
+            macroLetters = kept.reduce((sum, piece) => sum + piece.macroLetters, 0);
+            return sources.map(source => {
+                const before = macroLetters;
+                const content = parse(source);
+                content.append('\n');
+                const isCut = macroLetters > maxMacroLetters;
+                return { source, nodes: Array.from(content.childNodes), macroLetters: macroLetters - before, isCut };
+            });
+        };
+        const unchanged = [...pieces.slice(0, head), ...pieces.slice(pieces.length - tail)];
+        let added = unchanged.some(piece => piece.isCut) ? null : parsePieces(middle, unchanged);
+        if (!added || (unchanged.length > 0 && added.some(piece => piece.isCut))) {
+            // Which macro is one too many depends on all that come before it.
+            const sources = list => list.map(piece => piece.source);
+            middle = [...sources(pieces.slice(0, head)), ...middle, ...sources(pieces.slice(pieces.length - tail))];
+            head = tail = 0;
+            added = parsePieces(middle, []);
+        }
         const replaced = pieces.slice(head, pieces.length - tail);
         const kept = pieces.slice(pieces.length - tail);
         const following = kept.flatMap(piece => piece.nodes)[0] || null;
 
-        const added = middle.map(source => {
-            const content = parse(source);
-            content.append('\n');
-            return { source, nodes: Array.from(content.childNodes) };
-        });
         reuseEqualNodes(replaced, added);
 
         const reused = new Set(added.flatMap(piece => piece.nodes));

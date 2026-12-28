@@ -874,6 +874,21 @@ final class PreviewPageTests: XCTestCase {
         XCTAssertEqual(result, "kept")
     }
 
+    /// A document looks the same however it came to be what it is, also when it
+    /// holds more macros than are allowed.
+    func testLimitOfMacrosDoesNotDependOnEdits() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            const all = [0, 1, 2, 3, 4].map(i => '```KaTeX\n\\def\\a{' + 'x'.repeat(100) + '}' + '\\a'.repeat(150) + '\n```\n\n' + `word${i} `.repeat(330) + '\n\n');
+            const errors = () => Array.from(root.querySelectorAll('.katex, .katex-error'), element => element.className === 'katex' ? '.' : 'E').join('');
+            const texts = [all, all.slice(4), all.slice(1), all, [...all.slice(0, 3), 'tail\n\n'], [...all.slice(0, 3), 'tail\n\n', ...all.slice(3)]];
+            return texts.map(text => { markdownPage.render(text.join('')); return errors(); }).join(' ');
+        })()
+        """#)
+        XCTAssertEqual(result, "....E . .... ....E ... ....E")
+    }
+
     /// The parser takes any code that starts with "katex" for a formula, and any
     /// link with ".mov" somewhere in it for a film.
     func testCodeAndLinksStayWhatTheyAre() async throws {
@@ -960,6 +975,7 @@ final class PreviewPageTests: XCTestCase {
                 ['<a title="<select>">one</a>\n\ntwo', 'one two'], ['<div title=\'>\' a=b"c>one</div>\n\ntwo', 'one two'],
                 ['<details><summary>one</summary>\n\n- two</details>\n\nthree', 'one three'], ['<details><summary>one</summary>\n\ntwo\n\n</details>\n\nthree <details> four', 'one three <details> four'],
                 ['one <details><summary>two</summary>\n\nthree\n\n</details>\n\nfour', 'one two four'], ['one <select> two\n\nthree\n\n</select> four', 'one <select> two three four'],
+                ['a <textarea>one<input value=two>three\n\n<b>four</b>', 'a <textarea>one<input value=two>three four'], ['a **<title>** one <b>two</b>\n\nthree', 'a <title> one <b>two</b> three'],
                 ['<textarea>one <input value="two"> three', '<textarea>one <input value="two"> three'], ['a[^1]\n\n[^1]: <textarea><input value=two></textarea>', 'a1 Footnotes <textarea><input value=two></textarea> ↩']];
             for (const [text, wanted] of cases) {
                 markdownPage.render(text);
@@ -989,6 +1005,13 @@ final class PreviewPageTests: XCTestCase {
                 markdownPage.render('```js {' + lines + '}\na\nb\n```');
                 if (root.querySelectorAll('.highlight-line').length !== (lines.includes('{') ? 0 : 2) || performance.now() - start > 2000) slow.push(lines.slice(0, 20));
             }
+            // Every way to write a formula, and a macro of one very long letter.
+            for (const text of ['```math\nY\n```', '<span class="math-inline">Y</span>', '<b>Y</b><!--rehype:class=math-inline-->', '```KaTeX\nY\n```']) {
+                markdownPage.render(text.replace('Y', 'x'.repeat(30000)));
+                if (root.querySelector('.katex') || root.textContent.trim().length < 30000) slow.push(text);
+            }
+            markdownPage.render('```KaTeX\n\\def\\a{\\verb|' + 'x'.repeat(700) + '|}' + '\\a'.repeat(100) + '\n```');
+            if (!root.querySelector('.katex-error')) slow.push('verb');
             const big = { table: '|' + 'a|'.repeat(2000) + '\n|' + '-|'.repeat(2000) + '\n' + '|\n'.repeat(2000), code: '```js\n' + 'a\n'.repeat(20000) + '```',
                 macro: '```KaTeX\n\\def\\a{' + 'x'.repeat(5000) + '}' + '\\a'.repeat(1000) + '\n```', growing: '```KaTeX\n\\def\\a#1{\\a{#1#1}}\\a{x}\n```',
                 macros: ('```KaTeX\n\\def\\a{' + 'x'.repeat(100) + '}' + '\\a'.repeat(150) + '\n```\n\n').repeat(100), formula: '```KaTeX\n' + 'a'.repeat(90000) + '\n```' };
@@ -1296,6 +1319,43 @@ final class PreviewPageTests: XCTestCase {
         try await Task.sleep(nanoseconds: 500_000_000)
         let place = try await evaluate(view, "Math.abs(root.querySelector('a[name]').getBoundingClientRect().top) < 3")
         XCTAssertEqual(place, "true")
+    }
+
+    /// The same where the target is in no block, and the picture right below it.
+    func testJumpIntoRawHTMLIsKept() async throws {
+        let view = try await makeVisibleView()
+        let texts = String(repeating: "text\n\n", count: 60)
+        view.setContent("[go](#t)\n\n" + texts + "<section><a id=\"t\">target</a><br><img src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\"></section>\n\n" + texts + texts)
+        try await wait(view, "root.querySelector('#t') !== null")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        _ = try await evaluate(view, "root.querySelector('a[href]').click()")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        _ = try await evaluate(view, "root.querySelector('img').style.height = '2000px'")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let place = try await evaluate(view, "root.querySelector('#t').getBoundingClientRect().top")
+        XCTAssertLessThan(abs(try XCTUnwrap(Double(place))), 5)
+    }
+
+    /// Paragraphs that take up no space are looked at once, not on every frame.
+    func testManyEmptyParagraphsAreSkipped() async throws {
+        let view = try await makeVisibleView()
+        view.setContent(String(repeating: "word ", count: 6000) + "\n\n" + String(repeating: "<p></p>\n", count: 10000) + "\n\nend")
+        try await wait(view, "root.querySelectorAll('p').length > 10000")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let calls = try await evaluate(view, #"""
+        (() => {
+            scrollTo(0, 1500);
+            takeReadingPosition();
+            takeReadingPosition();
+            const original = Element.prototype.getBoundingClientRect;
+            let calls = 0;
+            Element.prototype.getBoundingClientRect = function () { calls += 1; return original.call(this); };
+            takeReadingPosition();
+            Element.prototype.getBoundingClientRect = original;
+            return calls;
+        })()
+        """#)
+        XCTAssertLessThan(try XCTUnwrap(Int(calls)), 60)
     }
 
     /// Raw HTML may hold its text in elements that are no blocks of Markdown, or
