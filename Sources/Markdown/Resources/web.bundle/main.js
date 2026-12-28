@@ -122,7 +122,6 @@ const markdownPage = (() => {
     const options = {
         rewrite: node => {
             if (node.type !== 'element') return;
-            markdownScrollSync.annotate(node);
             // Formulas and copy buttons are made after this. A document cannot
             // pass anything of its own off as one, nor borrow their styles.
             const names = node.properties?.className;
@@ -141,7 +140,11 @@ const markdownPage = (() => {
     function parse(source, showsAll = false) {
         const mayHoldTags = /<[a-z/!?]/i.test(source);
         const remarkPlugins = mayHoldTags ? [[showUnclosedTags, { showsAll }]] : [];
-        const html = markdown.default(source, { ...options, remarkPlugins });
+        const rewrite = node => {
+            markdownScrollSync.annotate(node, source);
+            options.rewrite(node);
+        };
+        const html = markdown.default(source, { rewrite, remarkPlugins });
         const content = sanitizeMarkdown(html, { allowsRemoteImages, inspect: markdownScrollSync.collect });
         if (mayHoldTags) {
             // Tags that cross each other can still swallow the rest. The parser

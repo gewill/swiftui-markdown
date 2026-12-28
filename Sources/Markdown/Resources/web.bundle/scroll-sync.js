@@ -36,35 +36,95 @@ const markdownScrollSync = (() => {
 
     const breaks = source => (source.match(/\r\n|\r|\n/g) || []).length;
 
+    const textOf = node => node.value || (node.children || []).map(textOf).join('');
+
+    // -1 is the line above the first one, where a text may start with a break.
+    const unknown = -2;
+
+    /// The first line of each text right inside a parsed node.
+    function linesOfTexts({ children, tagName }, firstLine, source) {
+        const texts = [];
+        let run = '';
+        // Where the text has got to. The parser loses the position of a text that
+        // holds an address, or that it joins with another.
+        let line = firstLine;
+        children.forEach((child, index) => {
+            const { start, end } = child.position || {};
+            if (child.type !== 'text') {
+                // A <br> ends on the next line, but the text after it repeats that.
+                if (child.tagName === 'br') return;
+                line = end?.line ? end.line - 1 : line + breaks(textOf(child));
+                return;
+            }
+            // Texts next to each other are one in the HTML. Some are not from the
+            // document, such as the line break that goes with a <br>.
+            if (children[index - 1]?.type !== 'text') {
+                texts.push(unknown);
+                run = '';
+            }
+            let { value } = child;
+            if (tagName === 'pre' && index === 0) {
+                // The first line break in a <pre> is not part of it, and the
+                // position does not tell whether it was there.
+                value = value.replace(/^(?:\r\n|\r|\n)/, '');
+                const leading = text => breaks(/^[\r\n]*/.exec(text)[0]);
+                if (start?.line) line = start.line - 1 + Math.max(0, leading(source.slice(start.offset)) - leading(value));
+            } else if (start?.line) {
+                line = start.line - 1;
+            } else if (index === 0 && /^(?:li|blockquote)$/.test(tagName) && value[0] === '\n') {
+                // This line break only sets the HTML apart.
+                line -= 1;
+            }
+            if (texts[texts.length - 1] === unknown && (start || value.trim() !== '')) texts[texts.length - 1] = line - breaks(run);
+            run += value;
+            line += breaks(value);
+        });
+        return texts;
+    }
+
+    const inCode = new WeakSet();
+
     /// Writes the lines of a parsed node into the HTML it turns into, and those
     /// of the text right inside it.
-    function annotate(node) {
-        const { position, children, tagName } = node;
+    function annotate(node, source) {
+        const { position, children, tagName, type } = node;
+        if (type === 'root') {
+            // Text next to raw HTML may stand on its own. The page has no element
+            // for it, so one brings its lines and is taken out again.
+            const texts = linesOfTexts(node, 0, source);
+            if (children.some(child => child.type === 'text' && child.value.trim() !== '')) {
+                children.push({ type: 'element', tagName: 'wbr', properties: { [property]: ['', '', '', ...texts].join() }, children: [] });
+            }
+            return;
+        }
+        if (type !== 'element') return;
+        if (inCode.has(node)) {
+            children.forEach(child => inCode.add(child));
+            return;
+        }
         if (!position?.start?.line) return;
-        // The text of a code block only knows its line within the block.
-        const isCode = tagName === 'pre' && children[0]?.tagName === 'code' && !children[0].position;
-        const texts = [];
-        children.forEach((child, index) => {
-            // Texts next to each other are one in the HTML.
-            if (child.type !== 'text' || children[index - 1]?.type === 'text') return;
-            // The first line break in a <pre> is not part of it.
-            const isSkipped = tagName === 'pre' && index === 0 && /^[\r\n]/.test(child.value);
-            texts.push(child.position?.start?.line ? child.position.start.line - 1 + (isSkipped ? 1 : 0) : -1);
-        });
-        const end = position.end?.line || position.start.line;
-        node.properties[property] = [position.start.line - 1, end, isCode ? 1 : 0, ...texts].join();
+        // A code block is taken apart to be coloured, so its lines are those of
+        // its text. The ones between fences start on the second line.
+        const mark = tagName === 'pre' && children[0]?.tagName === 'code' ? source[position.start.offset] : '<';
+        const codeStart = mark === '<' ? -1 : /[`~]/.test(mark) ? 1 : 0;
+        if (codeStart >= 0) children.forEach(child => inCode.add(child));
+        const start = position.start.line - 1;
+        node.properties[property] = [start, position.end?.line || start + 1, codeStart, ...linesOfTexts(node, start, source)].join();
     }
 
     /// Takes the lines back out of the HTML, so that nodes still compare equal
     /// after they have moved.
     function collect(fragment) {
         for (const element of fragment.querySelectorAll(`[${attribute}]`)) {
-            const [start, end, isCode, ...lines] = element.getAttribute(attribute).split(',').map(Number);
+            const [start, ...values] = element.getAttribute(attribute).split(',');
+            const [end, codeStart, ...lines] = values.map(Number);
             element.removeAttribute(attribute);
-            linesOf.set(element, { start, end, isCode: isCode === 1 });
-            const texts = Array.from(element.childNodes).filter(node => node.nodeType === Node.TEXT_NODE);
+            const holder = start === '' ? fragment : element;
+            if (holder === fragment) element.remove();
+            else linesOf.set(element, { start: Number(start), end, codeStart });
+            const texts = Array.from(holder.childNodes).filter(node => node.nodeType === Node.TEXT_NODE);
             if (texts.length !== lines.length) continue;
-            texts.forEach((text, index) => { if (lines[index] >= 0) linesOf.set(text, lines[index]); });
+            texts.forEach((text, index) => { if (lines[index] !== unknown) linesOf.set(text, lines[index]); });
         }
     }
 
@@ -109,7 +169,7 @@ const markdownScrollSync = (() => {
                     const start = first + lines.start;
                     // A list item and its first paragraph start on the same line.
                     if (blocks.length && start <= blocks[blocks.length - 1].start) continue;
-                    blocks.push({ element, start, end: first + lines.end, first, isCode: lines.isCode });
+                    blocks.push({ element, start, end: first + lines.end, first, isCode: lines.codeStart >= 0 });
                 }
             }
             first += breaks(source);
@@ -136,7 +196,7 @@ const markdownScrollSync = (() => {
     const textEnd = () => Math.min(contentHeight(), root.getBoundingClientRect().bottom + window.scrollY);
 
     /// Where the lines after the first one start in the text of a block, up to
-    /// `limit`, where the next block starts.
+    /// `limit`, where it ends or the next one starts.
     function lineStarts(block, limit) {
         if (block.lineStarts) return block.lineStarts;
         const starts = block.lineStarts = [];
@@ -187,7 +247,7 @@ const markdownScrollSync = (() => {
         const end = block.end >= next[0] ? next
             : [block.end, Math.min(block.element.getBoundingClientRect().bottom + window.scrollY, next[1])];
         if (value > end[axis]) return [end, next];
-        const starts = lineStarts(block, next[0]);
+        const starts = lineStarts(block, Math.min(block.end, next[0]));
         const point = start => [start.line, Math.min(end[1], Math.max(top(block), offsetOfStart(start, block)))];
         const before = last(starts, start => (axis === 0 ? start.line : point(start)[1]) <= value);
         return [
@@ -274,46 +334,44 @@ const markdownScrollSync = (() => {
         didRender([]);
     }
 
-    /// The line at a point of a code block, whose lines are those of its text.
-    function lineInCode(element, { start, end }, caret) {
+    /// The line at a point of a code block, whose text knows no lines of its own.
+    function lineInCode(element, caret) {
+        const { start, end, codeStart } = linesOf.get(element);
         const code = element.querySelector('code');
         if (!code || !caret || !code.contains(caret.startContainer)) return null;
-        // Code between fences starts on the second line.
-        const isFenced = end - start > breaks(code.textContent);
         const before = document.createRange();
         before.setStart(code, 0);
         before.setEnd(caret.startContainer, caret.startOffset);
-        return Math.min(end - 1, start + (isFenced ? 1 : 0) + breaks(before.toString()));
+        return Math.min(end - 1, start + codeStart + breaks(before.toString()));
     }
 
     /// The line at a point of the page. The text there knows best: notes are
     /// gathered at the end, away from the text around them, and lines that run
     /// together on the page are still separate in it.
     function lineAt(target, clientX, clientY) {
+        const caret = document.caretRangeFromPoint(clientX, clientY);
+        const text = caret?.startContainer;
+        const isKnown = text?.nodeType === Node.TEXT_NODE && root.contains(text) && target.contains(text) && linesOf.has(text);
         let element = target;
         while (element && element !== root && !linesOf.has(element)) element = element.parentElement;
-        if (!element || element === root) return lineForOffset(clientY + window.scrollY);
-        let outermost = element;
-        while (outermost.parentElement !== root) outermost = outermost.parentElement;
+        if (!isKnown && (!element || element === root)) return lineForOffset(clientY + window.scrollY);
+
+        let outermost = isKnown ? text : element;
+        while (outermost.parentNode !== root) outermost = outermost.parentNode;
         let first = 0;
         for (const { source, nodes } of pieces) {
             if (nodes.includes(outermost)) break;
             first += breaks(source);
         }
+        if (isKnown) return first + linesOf.get(text) + breaks(text.data.slice(0, caret.startOffset));
 
-        const lines = linesOf.get(element);
-        const caret = document.caretRangeFromPoint(clientX, clientY);
-        if (lines.isCode) {
-            const line = lineInCode(element, lines, caret);
-            if (line !== null) return first + line;
-        } else if (caret && element.contains(caret.startContainer) && linesOf.has(caret.startContainer)) {
-            const { startContainer: text, startOffset } = caret;
-            if (text.nodeType === Node.TEXT_NODE) return first + linesOf.get(text) + breaks(text.data.slice(0, startOffset));
-        }
+        const { start, end, codeStart } = linesOf.get(element);
+        const line = codeStart < 0 ? null : lineInCode(element, caret);
+        if (line !== null) return first + line;
         // Something in it, such as a formula, has lines the page does not show.
         const rect = element.getBoundingClientRect();
         const progress = rect.height > 0 ? Math.min(0.999, Math.max(0, (clientY - rect.top) / rect.height)) : 0;
-        return first + lines.start + progress * (lines.end - lines.start);
+        return first + start + progress * (end - start);
     }
 
     const post = (name, line) => window.webkit?.messageHandlers[name].postMessage([line, connection]);
@@ -321,9 +379,12 @@ const markdownScrollSync = (() => {
     window.addEventListener('scroll', () => {
         // A wide table scrolls sideways, which is no matter of lines.
         const isVertical = window.scrollY !== lastOffset;
+        // A page that got shorter is pulled up, and nobody scrolled.
+        const end = Math.max(0, contentHeight() - window.innerHeight);
+        const isPulled = lastOffset > end + 1 && Math.abs(window.scrollY - end) < 1.5;
         lastOffset = window.scrollY;
         if (!connection || !isVertical || performance.now() < settlesUntil) return;
-        if (isExpected()) return;
+        if (isPulled || isExpected()) return;
         // Whoever scrolls the page leads from here on.
         expected = [];
         requestedLine = null;

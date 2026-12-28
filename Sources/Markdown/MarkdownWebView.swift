@@ -292,6 +292,9 @@ public class MarkdownWebView: CustomView, WKNavigationDelegate {
 
     private func requeueEverything() {
         resetRendering()
+        // The page that would have answered is gone.
+        isScrolling = false
+        scrollConnection += 1
         pendingTheme = currentTheme
         pendingStyle = currentStyle
         pendingContent = currentContent

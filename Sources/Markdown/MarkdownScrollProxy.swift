@@ -14,6 +14,10 @@ import SwiftUI
 /// Positions are lines of the source, counted from 0. The fraction is the way
 /// through a line, which matters for a paragraph that wraps many times.
 ///
+/// Footnotes are shown at the end of the preview. Scrolling past one in the
+/// middle of the source stays with the text around it, instead of going there
+/// and back. ``onOpenSource`` does lead from a footnote to where it is written.
+///
 /// The line that is matched up is the one at the top edge when the text is at its
 /// start, and at the bottom edge when it is at its end, moving evenly in between.
 /// An editor that works out its line the same way meets the preview at both ends:

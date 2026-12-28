@@ -506,7 +506,13 @@ final class PreviewPageTests: XCTestCase {
         (() => {
             const cases = [['**one**\n**two**\n**three**', ['one', 'two', 'three'], [0, 1, 2]], ['x\n\n```\naa\n\nbb\n```\n\nc', ['aa', 'bb', 'c'], [3, 5, 8]],
                 ['    aa\n    bb', ['aa', 'bb'], [0, 1]], ['- aa\n  bb\n  - cc\n    dd', ['aa', 'bb', 'cc', 'dd'], [0, 1, 2, 3]], ['> aa\n> bb', ['aa', 'bb'], [0, 1]],
-                ['aa  \nbb', ['aa', 'bb'], [0, 1]], ['~~~js\nlet aa = 1\nlet bb = 2\n~~~', ['aa', 'bb'], [1, 2]]];
+                ['aa  \nbb', ['aa', 'bb'], [0, 1]], ['~~~js\nlet aa = 1\nlet bb = 2\n~~~', ['aa', 'bb'], [1, 2]],
+                ['aa\nbb\ncc\n=====', ['aa', 'bb', 'cc'], [0, 1, 2]], ['<pre>aa\nbb</pre>', ['aa', 'bb'], [0, 1]], ['<pre>\n\naa\nbb</pre>', ['aa', 'bb'], [2, 3]],
+                ['-\n  aa\n  bb', ['aa', 'bb'], [1, 2]], ['<div>aa</div>\n\n<div>bb</div>', ['aa', 'bb'], [0, 2]], ['- [ ] aa\n  bb\n\n- cc', ['aa', 'bb', 'cc'], [0, 1, 3]],
+                ['x `y\nz` aa\nbb *c\ndd*', ['aa', 'bb', 'dd'], [1, 2, 3]], ['a <foo>aa\nbb</foo>\ncc', ['aa', 'bb', 'cc'], [0, 1, 2]], ['`KaTeX:x` aa\n`KaTeX:y` bb', ['aa', 'bb'], [0, 1]],
+                ['> ```\n> aa\n> bb\n> ```', ['aa', 'bb'], [1, 2]], ['|a|\n|-|\n|aa|\n|bb|', ['aa', 'bb'], [2, 3]], ['<b>q</b>\n\naa\n<!-- x\ny -->\nbb', ['aa', 'bb'], [2, 5]],
+                ['```\naa\nbb', ['aa', 'bb'], [1, 2]], ['aa\nhttps://e.org/ bb\ncc', ['aa', 'bb', 'cc'], [0, 1, 2]], ['aa  \nbb\\\ncc', ['aa', 'bb', 'cc'], [0, 1, 2]],
+                ['<div>aa</div>\nbb\ncc', ['aa', 'bb', 'cc'], [0, 1, 2]], ['- <!-- x\n  aa', ['aa'], [1]]];
             for (const [text, words, wanted] of cases) {
                 markdownPage.render(text);
                 const found = words.map(word => {
@@ -526,6 +532,69 @@ final class PreviewPageTests: XCTestCase {
         })()
         """#)
         XCTAssertEqual(result, "right")
+    }
+
+    /// The lines of one paragraph can have very different heights.
+    func testLinesOfAParagraphAreFoundWhereTheyAre() async throws {
+        let view = try await makeVisibleView()
+        let result = try await evaluate(view, #"""
+        (() => {
+            markdownPage.render('word '.repeat(6000) + '  \nEND\n\n' + 'text\n\n'.repeat(3));
+            const p = root.querySelector('p');
+            const range = document.createRange();
+            range.setStart(p.lastChild, p.lastChild.data.indexOf('END'));
+            range.setEnd(p.lastChild, p.lastChild.length);
+            const top = () => range.getBoundingClientRect().top;
+            if (Math.abs(markdownScrollSync.offsetForLine(1) - top() - scrollY) > 5) return `line ${markdownScrollSync.offsetForLine(1)} ${top() + scrollY}`;
+            markdownScrollSync.scrollToLine(1);
+            if (top() < 0 || top() > innerHeight) return `hidden ${top()}`;
+            if (Math.abs(markdownScrollSync.lineForOffset(top() + scrollY + 1) - 1) > 0.2) return `back ${markdownScrollSync.lineForOffset(top() + scrollY + 1)}`;
+
+            // Many short lines on one row, and lines that start within an element.
+            markdownPage.render(Array.from({ length: 600 }, (_, i) => i % 7 ? 'w' + i : '*w' + i + '*').join('\n') + '\n\nlast');
+            let before = -1;
+            for (let line = 0; line < 600; line += 0.5) {
+                const offset = markdownScrollSync.offsetForLine(line), back = markdownScrollSync.lineForOffset(offset);
+                if (offset < before) return `goes back ${line}`;
+                before = offset;
+                if (Math.abs(back - line) > 1) return `${line} became ${back}`;
+            }
+            return 'right';
+        })()
+        """#)
+        XCTAssertEqual(result, "right")
+    }
+
+    func testTopIsTheFirstLine() async throws {
+        let view = try await makeView()
+        let result = try await evaluate(view, """
+        (() => {
+            root.style.padding = '0';
+            markdownPage.render('\\n'.repeat(100) + 'text\\n\\n'.repeat(200));
+            return markdownScrollSync.currentLine();
+        })()
+        """)
+        XCTAssertEqual(result, "0")
+    }
+
+    /// A page that can only move by a point still belongs to who moves it.
+    func testScrollingBackByOnePointIsNoticed() async throws {
+        let view = try await makeVisibleView()
+        let proxy = MarkdownScrollProxy()
+        var reported = [Double]()
+        proxy.onScroll = { reported.append($0) }
+        view.setScrollProxy(proxy)
+        view.setContent("text")
+        try await wait(view, "root.textContent.includes('text')")
+        _ = try await evaluate(view, "root.style.height = (innerHeight + 1 - (document.documentElement.scrollHeight - innerHeight) - parseFloat(getComputedStyle(root).paddingTop) - parseFloat(getComputedStyle(root).paddingBottom)) + 'px'")
+        let room = try await evaluate(view, "document.documentElement.scrollHeight - innerHeight")
+        XCTAssertEqual(room, "1")
+        proxy.scroll(toLine: 1)
+        try await wait(view, "scrollY === 1")
+        try await Task.sleep(nanoseconds: 700_000_000)
+        _ = try await evaluate(view, "(window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' })), scrollTo(0, 0))")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertEqual(reported, [0])
     }
 
     func testFirstBlockEndsWhereItEnds() async throws {
