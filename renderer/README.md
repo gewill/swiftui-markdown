@@ -64,10 +64,18 @@ neither npm nor a network connection to parse a document.
   only the affected snapshots after checking styles and source positions.
 
 [notices.js](notices.js) collects licenses from packages included by Rollup.
-Two npm archives omit their licenses. The checked-in copies come from
-[boolbase](https://github.com/fb55/boolbase/blob/5405202f5fcfbd4222e45e1cb010f40af0081247/LICENSE)
-and [rehype-katex](https://github.com/remarkjs/remark-math/blob/88a9497e1ede93b958237c85edbf5651faeca7af/license).
-Check the corresponding upstream revision when replacing either copy.
+Three npm archives omit their licenses. The checked-in copies come from
+[boolbase](https://github.com/fb55/boolbase/blob/5405202f5fcfbd4222e45e1cb010f40af0081247/LICENSE),
+[rehype-katex](https://github.com/remarkjs/remark-math/blob/88a9497e1ede93b958237c85edbf5651faeca7af/license)
+and [remark-math](https://github.com/remarkjs/remark-math/blob/76c14978ff6805011b8c56727c54104a511b9055/license).
+Check the corresponding upstream revision when replacing a copy.
+
+[dollar-math.js](dollar-math.js) enables paired dollar formulas only when the
+preview requests `dollarFormulas`. The browser renderer API keeps its original
+default. The tokenizer accepts exactly two dollars alone on each display delimiter
+line. Unfinished blocks preserve the Markdown that follows. A possible display
+delimiter triggers a whole-document render so that blank lines inside the
+formula never split it. Ordinary inline formulas still allow incremental edits.
 
 ## Documentation site
 

@@ -88,7 +88,7 @@ const markdownScrollSync = (() => {
     /// The lines of the formulas right inside a parsed node. Their element is not
     /// made yet, so they cannot carry them.
     const linesOfFormulas = ({ children }) => children
-        .filter(child => child.tagName === 'code' && /^katex/i.test(textOf(child)))
+        .filter(child => child.tagName === 'code' && (/^katex/i.test(textOf(child)) || child.properties?.className?.includes('math-inline')))
         .map(({ position }) => position?.start?.line ? position.start.line - 1 : unknown);
 
     const inCode = new WeakSet();

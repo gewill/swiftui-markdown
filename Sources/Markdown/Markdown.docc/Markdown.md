@@ -61,6 +61,20 @@ updates it in place.
 Set ``MarkdownStyle/scalesWithTextSize`` to let the text follow the reader's
 text size setting.
 
+### Formulas
+
+Use paired `$$` within text, or put the delimiters on separate lines for a
+display formula. A single `$` stays text. Delimiters in code and unfinished
+blocks stay readable. The KaTeX-prefixed code syntax continues to work.
+
+```markdown
+Euler: $$e^{i\pi} + 1 = 0$$
+
+$$
+\sum_{i=1}^n i = \frac{n(n+1)}{2}
+$$
+```
+
 ### Light and dark
 
 The preview follows the environment's colour scheme. To pin it, pass one to
