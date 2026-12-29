@@ -5,10 +5,15 @@ SwiftUI Markdown
 [![Swift](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fgewill%2Fswiftui-markdown%2Fbadge%3Ftype%3Dswift-versions)](https://swiftpackageindex.com/gewill/swiftui-markdown)
 [![Platforms](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fgewill%2Fswiftui-markdown%2Fbadge%3Ftype%3Dplatforms)](https://swiftpackageindex.com/gewill/swiftui-markdown)
 
-Render Markdown in SwiftUI. This fork of
-[jaywcjlove/swiftui-markdown](https://github.com/jaywcjlove/swiftui-markdown)
-ships an offline renderer built here with unified, remark and rehype.
+Render Markdown in SwiftUI with an offline renderer built here with unified,
+remark and rehype.
 [See the dependency graph and update instructions.](#renderer-and-dependencies)
+
+This package began as a fork of
+[jaywcjlove/swiftui-markdown](https://github.com/jaywcjlove/swiftui-markdown)
+and is now developed independently. The renderer uses the unified plugins
+directly instead of `@wcj/markdown-to-html`, so its changes no longer fit
+upstream. Thanks to the original author and contributors.
 
 https://github.com/user-attachments/assets/63d0cfda-68f5-4aad-8ce4-a55fcfee036a
 
@@ -280,7 +285,7 @@ Documentation, or run:
 xcodebuild docbuild -scheme Markdown -destination 'generic/platform=macOS'
 ```
 
-The [changelog](CHANGELOG.md) tracks changes since this fork synced with
+The [changelog](CHANGELOG.md) tracks changes since the last sync with
 [upstream commit `2ce968f`](https://github.com/jaywcjlove/swiftui-markdown/commit/2ce968ffe518627dd1eb0265f3c6d68896aec193),
 which includes [v1.1.0](https://github.com/jaywcjlove/swiftui-markdown/releases/tag/v1.1.0).
 
@@ -294,7 +299,7 @@ rebuilding the renderer need Node.js.
 
 ```mermaid
 flowchart TB
-    upstream["jaywcjlove/swiftui-markdown"] -. fork .-> swift["gewill/swiftui-markdown"]
+    upstream["jaywcjlove/swiftui-markdown"] -. origin .-> swift["gewill/swiftui-markdown"]
     swift --> page["WKWebView · main.js"]
     source["renderer/src/index.js + package-lock.json"] -. Rollup .-> renderer
     page -->|Markdown text| renderer
@@ -325,7 +330,7 @@ We use individual plugins from the remark and rehype projects.
 
 [Renovate](renovate.json) is configured to propose dependency and lockfile
 updates without merging them. Enable the [Renovate GitHub App](https://github.com/apps/renovate)
-for this fork to receive PRs. Review the releases and rebuild on the update
+for this repository to receive PRs. Review the releases and rebuild on the update
 branch using the [pinned Node.js version](renderer/.node-version). From the
 repository root, run
 

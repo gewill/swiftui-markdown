@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to this fork are documented in this file.
+All notable changes to this package are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -8,8 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 This file starts at the last upstream sync, [`ccf278a`][upstream sync]
 (2026-05-28). Version 1.1.0 and everything before it belong to
 [jaywcjlove/swiftui-markdown](https://github.com/jaywcjlove/swiftui-markdown);
-see that repository for their history. Entries below are the changes this fork
-adds on top of that baseline.
+see that repository for their history. Entries below are the changes made here
+on top of that baseline.
 
 ## [Unreleased]
 
