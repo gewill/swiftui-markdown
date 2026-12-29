@@ -13,6 +13,8 @@ adds on top of that baseline.
 
 ## [Unreleased]
 
+## [3.0.2] - 2026-12-29
+
 ### Fixed
 
 - Fixed previews that stayed plain text before iOS 16.4 and on Macs with an
@@ -303,7 +305,8 @@ its own major versions.
 - `/build/` is anchored in `.gitignore`; the unanchored pattern ignored any file
   or directory with that name at any depth ([#9]).
 
-[Unreleased]: https://github.com/gewill/swiftui-markdown/compare/v3.0.1...main
+[Unreleased]: https://github.com/gewill/swiftui-markdown/compare/v3.0.2...main
+[3.0.2]: https://github.com/gewill/swiftui-markdown/compare/v3.0.1...v3.0.2
 [3.0.1]: https://github.com/gewill/swiftui-markdown/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/gewill/swiftui-markdown/compare/v2.0.1...v3.0.0
 [2.0.1]: https://github.com/gewill/swiftui-markdown/compare/v2.0.0...v2.0.1
