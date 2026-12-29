@@ -171,8 +171,9 @@ final class PreviewPageTests: XCTestCase {
         root.innerHTML = '<img src="http://127.0.0.1:9/x.png"><iframe src="http://127.0.0.1:9/"></iframe>' +
             '<img src="data:," onerror="window.pwned=1">', 1)
         """)
-        // The frame never gets that far: the navigation itself is refused.
-        try await wait(view, "['img-src', 'script-src-attr'].every(d => blocked.includes(d))")
+        // The frame never gets that far: the navigation itself is refused. Old
+        // systems report script-src for a handler, not script-src-attr.
+        try await wait(view, "['img-src', 'script-src'].every(name => blocked.some(d => d.startsWith(name)))")
         let ran = try await evaluate(view, "'pwned' in window")
         XCTAssertEqual(ran, "false")
     }
