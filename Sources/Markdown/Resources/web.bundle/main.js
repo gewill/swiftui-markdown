@@ -531,9 +531,12 @@ const markdownPage = (() => {
         const target = link && link.getAttribute('href');
         if (!target || !target.startsWith('#')) return;
         event.preventDefault();
-        let id = target.slice(1);
-        try { id = decodeURIComponent(id); } catch (error) { /* Not encoded. */ }
-        const element = id && (document.getElementById(id) || root.querySelector(`a[name="${CSS.escape(id)}"]`));
+        const find = id => id && (document.getElementById(id) || root.querySelector(`a[name="${CSS.escape(id)}"]`));
+        // The names of footnotes are encoded where they are defined, too.
+        const id = target.slice(1);
+        let decoded = id;
+        try { decoded = decodeURIComponent(id); } catch (error) { /* Not encoded. */ }
+        const element = find(id) || find(decoded);
         if (!element || !root.contains(element)) return;
         element.scrollIntoView();
         takeReadingPosition();

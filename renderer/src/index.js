@@ -1,4 +1,5 @@
 // Adapted from @wcj/markdown-to-html 3.0.6. See LICENSE for attribution.
+import './compat.js';
 import { unified } from 'unified';
 import { VFile } from 'vfile';
 import parse from 'remark-parse';

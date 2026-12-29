@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
+import { parse } from 'acorn';
 import test from 'node:test';
 import { katexDist } from '../katex-assets.js';
 import { JSDOM, VirtualConsole } from 'jsdom';
@@ -22,12 +23,13 @@ const candidatePath = argument('--candidate') || process.env.RENDERER_CANDIDATE 
   fileURLToPath(new URL('markdown.min.js', resources));
 const baselinePath = argument('--baseline') || process.env.RENDERER_BASELINE;
 
-function loadRenderer(path) {
+function loadRenderer(path, prepare = '') {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
     runScripts: 'outside-only',
     url: 'https://preview.invalid/',
     virtualConsole: new VirtualConsole(),
   });
+  new Script(prepare).runInContext(dom.getInternalVMContext());
   new Script(readFileSync(path, 'utf8'), { filename: path })
     .runInContext(dom.getInternalVMContext(), { timeout: 10_000 });
   assert.equal(typeof dom.window.markdown?.default, 'function');
@@ -360,6 +362,36 @@ test('video classes keep their old shape without rewriting document classes', ()
   }));
   assert.match(bare, /^<video /);
   assert.doesNotMatch(bare, /<details/);
+});
+
+test('old WebKit can read the scripts and has what they call', () => {
+  for (const name of readdirSync(resources).filter(name => name.endsWith('.js'))) {
+    const script = readFileSync(new URL(name, resources), 'utf8');
+    assert.doesNotThrow(() => parse(script, { ecmaVersion: 2021 }), name);
+    // iOS 16.4 is the first that can read a lookbehind.
+    assert.doesNotMatch(script, /\(\?<[=!]/, name);
+  }
+  const old = loadRenderer(candidatePath, 'delete Object.hasOwn; delete Array.prototype.at; delete String.prototype.at; delete Array.prototype.findLast; delete globalThis.structuredClone;');
+  test.after(() => old.dom.window.close());
+  for (const [source, name] of fixtures) {
+    assert.equal(old.api.default(source), candidate.api.default(source), name);
+  }
+});
+
+test('addresses are links only after a character that allows them', () => {
+  for (const [source, links] of [
+    ['www.example.com https://example.com/a_(b)). xhttps://example.com', ['http://www.example.com', 'https://example.com/a_(b)']],
+    ['网址https://example.com/a，a@example.com', ['https://example.com/a，a@example.com']],
+    ['邮箱a@example.com，b@example.com。', ['mailto:a@example.com', 'mailto:b@example.com']],
+    ['，mailto:a@example.com，xmpp:b@example.com/c', ['mailto:a@example.com', 'mailto:b@example.com']],
+    ['mailto:a@example.com_ (a@example.com) 😀a@example.com', ['mailto:a@example.com', 'mailto:a@example.com']]
+  ]) {
+    const found = Array.from(candidate.api.default(source).matchAll(/href="([^"]*)"/g), ([, link]) => decodeURI(link));
+    assert.deepEqual(found, links, source);
+  }
+  const start = performance.now();
+  candidate.api.default('x'.repeat(100_000) + ' ' + 'a@b '.repeat(10_000));
+  assert.ok(performance.now() - start < 5000);
 });
 
 test('the README lists each direct renderer dependency at its pinned version', () => {

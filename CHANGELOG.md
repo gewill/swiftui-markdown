@@ -13,6 +13,14 @@ adds on top of that baseline.
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed previews that stayed plain text before iOS 16.4 and on Macs with an
+  equally old Safari. The bundled script used regular expression syntax that
+  WebKit could not read there, and functions missing before iOS 15.4.
+- Fixed footnotes whose names are not ASCII, such as `[^注]`. Following one,
+  or its way back, did nothing.
+
 ## [3.0.1] - 2026-12-29
 
 ### Fixed

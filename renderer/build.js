@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { preserveTextTokens } from './text-compat.js';
+import { supportOldWebKit } from './old-webkit.js';
 import { formulaStylesheet } from './katex-assets.js';
 import { notices } from './notices.js';
 import { rollup } from 'rollup';
@@ -12,7 +13,7 @@ import terser from '@rollup/plugin-terser';
 const resources = new URL('../Sources/Markdown/Resources/web.bundle/', import.meta.url);
 const bundle = await rollup({
   input: fileURLToPath(new URL('./src/index.js', import.meta.url)),
-  plugins: [preserveTextTokens(), json(), nodeResolve({ browser: true }), commonjs({ transformMixedEsModules: true })],
+  plugins: [preserveTextTokens(), supportOldWebKit(), json(), nodeResolve({ browser: true }), commonjs({ transformMixedEsModules: true })],
   onwarn(warning, warn) {
     if (warning.code === 'UNRESOLVED_IMPORT') throw new Error(warning.message);
     // Known transpiler helpers and internal traversal cycle in the selector engine.

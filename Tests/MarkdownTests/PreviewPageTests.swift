@@ -1401,6 +1401,23 @@ final class PreviewPageTests: XCTestCase {
         XCTAssertEqual(cleared, "markdown-preview://preview/index.html")
     }
 
+    /// The renderer encodes a name that is not ASCII, in the link and the target.
+    func testFootnotesLeadBothWays() async throws {
+        let view = try await makeVisibleView()
+        view.setContent("a[^note] b[^注]\n\n[^note]: one\n[^注]: two")
+        try await wait(view, "root.querySelectorAll('.footnotes li').length === 2")
+        let result = try await evaluate(view, #"""
+        (() => {
+            const jumps = [];
+            Element.prototype.scrollIntoView = function () { jumps.push(this.id); };
+            const links = Array.from(root.querySelectorAll('a[href]'));
+            links.forEach(link => link.click());
+            return JSON.stringify([links.length, links.every((link, index) => link.getAttribute('href') === '#' + jumps[index])]);
+        })()
+        """#)
+        XCTAssertEqual(result, "[4,true]")
+    }
+
     func testPageThatLoadsAgainGetsTheDocumentBack() async throws {
         let view = try await makeView()
         view.setContent("still here")
