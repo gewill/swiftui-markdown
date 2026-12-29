@@ -54,6 +54,13 @@ neither npm nor a network connection to parse a document.
   as snapshots before deciding whether to port it. Version 9.2.2 finishes
   raw HTML at Markdown boundaries. In the preview, `showUnclosedTags` keeps
   tags inside text-only elements literal across these boundaries.
+- **mdast-util-gfm-autolink-literal 2.1.2** and the **entities 9.0.0** that
+  parse5 uses are written for newer WebKit than iOS 14 and 15 have. The build
+  does not lower syntax. [Another transform](old-webkit.js) replaces the four
+  lookbehinds and the class fields, verifies the input hashes and aborts on
+  unfamiliar code. [src/compat.js](src/compat.js) adds the functions that are
+  missing there. A test parses every script as ES2021, rejects lookbehinds and
+  renders without those functions.
 - **KaTeX 0.19.4** ships with the matching official stylesheet. The build
   regenerates and checks the script and CSS, removing font fallbacks that
   are absent from the offline bundle. The 20 bundled WOFF2 fonts

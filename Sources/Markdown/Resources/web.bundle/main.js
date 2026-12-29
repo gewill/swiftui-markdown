@@ -532,7 +532,10 @@ const markdownPage = (() => {
         if (!target || !target.startsWith('#')) return;
         event.preventDefault();
         let id = target.slice(1);
-        try { id = decodeURIComponent(id); } catch (error) { /* Not encoded. */ }
+        // The names of footnotes are encoded where they are defined, too.
+        if (!link.matches('[data-footnote-ref], [data-footnote-backref]')) {
+            try { id = decodeURIComponent(id); } catch (error) { /* Not encoded. */ }
+        }
         const element = id && (document.getElementById(id) || root.querySelector(`a[name="${CSS.escape(id)}"]`));
         if (!element || !root.contains(element)) return;
         element.scrollIntoView();
