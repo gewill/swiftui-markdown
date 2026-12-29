@@ -1404,8 +1404,10 @@ final class PreviewPageTests: XCTestCase {
 
     /// The renderer encodes a name that is not ASCII, in the link and the target.
     func testFootnotesLeadBothWays() async throws {
-        let view = try await makeVisibleView()
-        view.setContent("a[^note] b[^注]\n\n[^note]: one\n[^注]: two")
+        let view = try await makeView()
+        // Names that only look like those of the footnote once they are decoded.
+        let others = "<b id=\"user-content-fn-注\">x</b> <b id=\"user-content-fnref-注\">x</b>"
+        view.setContent("a[^note] b[^注]\n\n\(others)\n\n[^note]: one\n[^注]: two")
         try await wait(view, "root.querySelectorAll('.footnotes li').length === 2")
         let result = try await evaluate(view, #"""
         (() => {
@@ -1417,11 +1419,20 @@ final class PreviewPageTests: XCTestCase {
         })()
         """#)
         XCTAssertEqual(result, "[4,true]")
-        // Any other target is named by what the link says once it is decoded.
-        view.setContent("[go](#注)\n\n<b id=\"%E6%B3%A8\">encoded</b> <b id=\"注\">plain</b>")
-        try await wait(view, "root.querySelectorAll('b').length === 2")
-        let plain = try await evaluate(view, "(Element.prototype.scrollIntoView = function () { window.jumped = this.textContent; }, root.querySelector('a').click(), window.jumped)")
-        XCTAssertEqual(plain, "plain")
+    }
+
+    /// Any other target is named by what the link says once it is decoded.
+    func testOtherLinksDecodeTheirTarget() async throws {
+        let view = try await makeView()
+        for (targets, expected) in [
+            ("<b id=\"%E6%B3%A8\">encoded</b> <b id=\"注\">plain</b>", "plain"),
+            ("<b id=\"%E6%B3%A8\">encoded</b>", "none")
+        ] {
+            view.setContent("[go](#注)\n\n" + targets)
+            try await wait(view, "root.querySelectorAll('b').length === \(targets.components(separatedBy: "<b").count - 1)")
+            let jumped = try await evaluate(view, "(window.jumped = 'none', Element.prototype.scrollIntoView = function () { window.jumped = this.textContent; }, root.querySelector('a').click(), window.jumped)")
+            XCTAssertEqual(jumped, expected)
+        }
     }
 
     func testPageThatLoadsAgainGetsTheDocumentBack() async throws {

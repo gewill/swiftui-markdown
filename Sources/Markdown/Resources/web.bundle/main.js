@@ -531,12 +531,12 @@ const markdownPage = (() => {
         const target = link && link.getAttribute('href');
         if (!target || !target.startsWith('#')) return;
         event.preventDefault();
-        const find = id => id && (document.getElementById(id) || root.querySelector(`a[name="${CSS.escape(id)}"]`));
-        const id = target.slice(1);
-        let decoded = id;
-        try { decoded = decodeURIComponent(id); } catch (error) { /* Not encoded. */ }
+        let id = target.slice(1);
         // The names of footnotes are encoded where they are defined, too.
-        const element = find(decoded) || find(id);
+        if (!link.matches('[data-footnote-ref], [data-footnote-backref]')) {
+            try { id = decodeURIComponent(id); } catch (error) { /* Not encoded. */ }
+        }
+        const element = id && (document.getElementById(id) || root.querySelector(`a[name="${CSS.escape(id)}"]`));
         if (!element || !root.contains(element)) return;
         element.scrollIntoView();
         takeReadingPosition();
