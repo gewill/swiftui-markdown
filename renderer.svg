@@ -31,7 +31,7 @@
   <rect x="20" y="346.3" width="740.622" height="28" rx="0" ry="0" fill="var(--_group-hdr)" stroke="var(--_node-stroke)" stroke-width="1" />
   <text x="32" y="360.3" font-size="12" font-weight="600" fill="var(--_text-sec)" dy="4.199999999999999">markdown.min.js · unified</text>
 </g>
-<polyline class="edge" data-from="upstream" data-to="swift" data-style="dotted" data-arrow-start="false" data-arrow-end="true" data-label="fork" points="261.41425000000004,56.900000000000006 261.41425000000004,147.2" fill="none" stroke="var(--_line)" stroke-width="1" stroke-dasharray="4 4" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="upstream" data-to="swift" data-style="dotted" data-arrow-start="false" data-arrow-end="true" data-label="origin" points="261.41425000000004,56.900000000000006 261.41425000000004,147.2" fill="none" stroke="var(--_line)" stroke-width="1" stroke-dasharray="4 4" marker-end="url(#arrowhead)" />
 <polyline class="edge" data-from="swift" data-to="page" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="261.41425000000004,184.10000000000002 261.41425000000004,219.10000000000002" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
 <polyline class="edge" data-from="source" data-to="renderer" data-style="dotted" data-arrow-start="false" data-arrow-end="true" data-label="Rollup" points="519.2077499999999,256 519.2077499999999,334.3 513.748,334.3 513.748,346.3" fill="none" stroke="var(--_line)" stroke-width="1" stroke-dasharray="4 4" marker-end="url(#arrowhead)" />
 <polyline class="edge" data-from="page" data-to="renderer" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Markdown text" points="261.41425000000004,256 261.41425000000004,334.3 266.874,334.3 266.874,346.3" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
@@ -39,9 +39,9 @@
 <polyline class="edge" data-from="clean" data-to="preview" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="390.311,570.4000000000001 390.311,605.4000000000001" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
 <polyline class="edge" data-from="md" data-to="bridge" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="249.12099999999995,408.75 284.121,408.75" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
 <polyline class="edge" data-from="bridge" data-to="html" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="520.954,408.75 555.954,408.75" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
-<g class="edge-label" data-from="upstream" data-to="swift" data-label="fork">
-  <rect x="242.91425000000004" y="86.9" width="36.658" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
-  <text x="261.24325000000005" y="102.05000000000001" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">fork</text>
+<g class="edge-label" data-from="upstream" data-to="swift" data-label="origin">
+  <rect x="238.91425000000007" y="86.9" width="44.974" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="261.40125000000006" y="102.05000000000001" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">origin</text>
 </g>
 <g class="edge-label" data-from="source" data-to="renderer" data-label="Rollup">
   <rect x="495.20774999999986" y="286" width="47.35" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
