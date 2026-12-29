@@ -1417,6 +1417,11 @@ final class PreviewPageTests: XCTestCase {
         })()
         """#)
         XCTAssertEqual(result, "[4,true]")
+        // Any other target is named by what the link says once it is decoded.
+        view.setContent("[go](#注)\n\n<b id=\"%E6%B3%A8\">encoded</b> <b id=\"注\">plain</b>")
+        try await wait(view, "root.querySelectorAll('b').length === 2")
+        let plain = try await evaluate(view, "(Element.prototype.scrollIntoView = function () { window.jumped = this.textContent; }, root.querySelector('a').click(), window.jumped)")
+        XCTAssertEqual(plain, "plain")
     }
 
     func testPageThatLoadsAgainGetsTheDocumentBack() async throws {

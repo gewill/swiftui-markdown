@@ -532,11 +532,11 @@ const markdownPage = (() => {
         if (!target || !target.startsWith('#')) return;
         event.preventDefault();
         const find = id => id && (document.getElementById(id) || root.querySelector(`a[name="${CSS.escape(id)}"]`));
-        // The names of footnotes are encoded where they are defined, too.
         const id = target.slice(1);
         let decoded = id;
         try { decoded = decodeURIComponent(id); } catch (error) { /* Not encoded. */ }
-        const element = find(id) || find(decoded);
+        // The names of footnotes are encoded where they are defined, too.
+        const element = find(decoded) || find(id);
         if (!element || !root.contains(element)) return;
         element.scrollIntoView();
         takeReadingPosition();
