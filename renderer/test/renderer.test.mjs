@@ -365,7 +365,7 @@ test('video classes keep their old shape without rewriting document classes', ()
 });
 
 test('old WebKit can read the scripts and has what they call', () => {
-  for (const name of readdirSync(resources).filter(name => name.endsWith('.js'))) {
+  for (const name of readdirSync(resources, { recursive: true }).filter(name => name.endsWith('.js'))) {
     const script = readFileSync(new URL(name, resources), 'utf8');
     assert.doesNotThrow(() => parse(script, { ecmaVersion: 2021 }), name);
     // iOS 16.4 is the first that can read a lookbehind.
