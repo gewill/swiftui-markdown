@@ -8,7 +8,7 @@
     "test": "node --test"
   },
   "dependencies": {
-    "rehype-attr": "4.1.4",
+    "rehype-attr": "4.1.5",
     "rehype-ignore": "2.0.3",
     "rehype-katex": "7.0.1",
     "rehype-prism-plus": "2.0.2",
@@ -20,8 +20,8 @@
     "remark-math": "6.0.0",
     "remark-parse": "11.0.0",
     "remark-rehype": "11.1.2",
-    "unified": "11.0.5",
-    "vfile": "6.0.3"
+    "unified": "11.0.6",
+    "vfile": "6.0.4"
   },
   "devDependencies": {
     "@rollup/plugin-commonjs": "29.1.2",
