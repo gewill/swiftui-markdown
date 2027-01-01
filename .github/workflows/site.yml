@@ -24,7 +24,7 @@ jobs:
       - run: node renderer/site.js
 
       - name: Converts Markdown to HTML
-        uses: jaywcjlove/markdown-to-html-cli@44d0251d663714faf217d2dd1d11d5bde134b952 # main
+        uses: jaywcjlove/markdown-to-html-cli@a126bcdbd2fe6bec5eee2aa2c2ea4cbd2c306834 # main
         with:
           source: site-readme.md
           output: website/index.html
